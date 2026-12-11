@@ -7,3 +7,6 @@ DerivedData/
 *.xccheckout
 *.moved-aside
 build/
+
+# Locally built binary artifacts (see Scripts/build-libtailscale-xcframework.sh)
+Packages/CajexKit/Frameworks/
