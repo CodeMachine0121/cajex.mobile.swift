@@ -1,0 +1,286 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* CajexMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* CajexMobileApp.swift */; };
+		AA0000020000000000000001 /* AppCompositionRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* AppCompositionRoot.swift */; };
+		AA0000030000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* Assets.xcassets */; };
+		AA0000100000000000000001 /* CajexDomain in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* CajexDomain */; };
+		AA0000110000000000000001 /* CajexApplication in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000020000000000000001 /* CajexApplication */; };
+		AA0000120000000000000001 /* CajexInfrastructure in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000030000000000000001 /* CajexInfrastructure */; };
+		AA0000130000000000000001 /* CajexFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000040000000000000001 /* CajexFeatures */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BB0000010000000000000001 /* CajexMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CajexMobileApp.swift; sourceTree = "<group>"; };
+		BB0000020000000000000001 /* AppCompositionRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCompositionRoot.swift; sourceTree = "<group>"; };
+		BB0000030000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000040000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000050000000000000001 /* CajexMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CajexMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CC0000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000100000000000000001 /* CajexDomain in Frameworks */,
+				AA0000110000000000000001 /* CajexApplication in Frameworks */,
+				AA0000120000000000000001 /* CajexInfrastructure in Frameworks */,
+				AA0000130000000000000001 /* CajexFeatures in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		EE0000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				EE0000020000000000000001 /* Sources */,
+				EE0000030000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EE0000020000000000000001 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* CajexMobileApp.swift */,
+				BB0000020000000000000001 /* AppCompositionRoot.swift */,
+				BB0000030000000000000001 /* Assets.xcassets */,
+				BB0000040000000000000001 /* Info.plist */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		EE0000030000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000050000000000000001 /* CajexMobile.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FF0000010000000000000001 /* CajexMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 110000020000000000000001 /* Build configuration list for PBXNativeTarget "CajexMobile" */;
+			buildPhases = (
+				CC0000020000000000000001 /* Sources */,
+				CC0000010000000000000001 /* Frameworks */,
+				CC0000030000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CajexMobile;
+			packageProductDependencies = (
+				DD0000010000000000000001 /* CajexDomain */,
+				DD0000020000000000000001 /* CajexApplication */,
+				DD0000030000000000000001 /* CajexInfrastructure */,
+				DD0000040000000000000001 /* CajexFeatures */,
+			);
+			productName = CajexMobile;
+			productReference = BB0000050000000000000001 /* CajexMobile.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 110000010000000000000001 /* Build configuration list for PBXProject "CajexMobile" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh-Hant;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hant",
+				Base,
+			);
+			mainGroup = EE0000010000000000000001;
+			packageReferences = (
+				220000010000000000000001 /* XCLocalSwiftPackageReference "../Packages/CajexKit" */,
+			);
+			productRefGroup = EE0000030000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FF0000010000000000000001 /* CajexMobile */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CC0000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000030000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		CC0000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* CajexMobileApp.swift in Sources */,
+				AA0000020000000000000001 /* AppCompositionRoot.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		330000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		330000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		330000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Sources/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.cajex.mobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		330000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Sources/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.cajex.mobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		110000010000000000000001 /* Build configuration list for PBXProject "CajexMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				330000010000000000000001 /* Debug */,
+				330000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		110000020000000000000001 /* Build configuration list for PBXNativeTarget "CajexMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				330000030000000000000001 /* Debug */,
+				330000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		220000010000000000000001 /* XCLocalSwiftPackageReference "../Packages/CajexKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Packages/CajexKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DD0000010000000000000001 /* CajexDomain */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 220000010000000000000001 /* XCLocalSwiftPackageReference "../Packages/CajexKit" */;
+			productName = CajexDomain;
+		};
+		DD0000020000000000000001 /* CajexApplication */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 220000010000000000000001 /* XCLocalSwiftPackageReference "../Packages/CajexKit" */;
+			productName = CajexApplication;
+		};
+		DD0000030000000000000001 /* CajexInfrastructure */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 220000010000000000000001 /* XCLocalSwiftPackageReference "../Packages/CajexKit" */;
+			productName = CajexInfrastructure;
+		};
+		DD0000040000000000000001 /* CajexFeatures */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 220000010000000000000001 /* XCLocalSwiftPackageReference "../Packages/CajexKit" */;
+			productName = CajexFeatures;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 000000010000000000000001 /* Project object */;
+}
