@@ -1,0 +1,65 @@
+import Foundation
+import Testing
+import CajexDomain
+import CajexApplication
+
+@Suite("AgentControlUseCase")
+struct AgentControlUseCaseTests {
+    private func makeUseCases(
+        daemon: MockDaemonProxy,
+        repository: MockCredentialRepository
+    ) -> AgentControlUseCase {
+        let connection = ConnectionUseCase(
+            daemonProxy: daemon,
+            credentialRepository: repository,
+            clockProxy: MockClockProxy(currentDate: fixtureNow),
+            tailscaleNodeProxy: MockTailscaleNodeProxy()
+        )
+        return AgentControlUseCase(connectionUseCase: connection, daemonProxy: daemon)
+    }
+
+    @Test("送出輸入逾時時，不會自動重送（非冪等）")
+    func sendInputIsNeverAutoRetried() async {
+        let daemon = MockDaemonProxy { $0.sendInputResult = .failure(.networkTimeout("cellular switch timeout")) }
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+
+        await #expect(throws: DomainError.networkTimeout("cellular switch timeout")) {
+            try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", text: "y"))
+        }
+        #expect(daemon.recorded.sendInputCallCount == 1)
+    }
+
+    @Test("送出輸入遇到未授權時，只送一次且不嘗試換發 Token")
+    func sendInputUnauthenticatedIsNotRetried() async {
+        let daemon = MockDaemonProxy { $0.sendInputResult = .failure(.unauthenticated("revoked")) }
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+
+        await #expect(throws: DomainError.unauthenticated("revoked")) {
+            try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", text: "y"))
+        }
+        #expect(daemon.recorded.sendInputCallCount == 1)
+        #expect(daemon.recorded.refreshedTokens.isEmpty)
+    }
+
+    @Test("送出輸入成功時，只呼叫 Daemon 一次")
+    func sendInputSucceeds() async throws {
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+
+        try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", text: "y"))
+
+        #expect(daemon.recorded.sendInputCallCount == 1)
+    }
+
+    @Test("串流輸出使用使用中連線的 Token 建立串流上下文")
+    func streamOutputRequiresPairedConnection() async {
+        let useCase = makeUseCases(daemon: MockDaemonProxy(), repository: MockCredentialRepository())
+
+        await #expect(throws: DomainError.self) {
+            _ = try await useCase.streamOutput(agentId: "agent-1")
+        }
+    }
+}

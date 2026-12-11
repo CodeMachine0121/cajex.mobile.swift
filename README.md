@@ -16,15 +16,38 @@ cajex.mobile.swift/
 ├── Packages/
 │   └── CajexKit/                     # 所有業務與介面程式碼集中於本地 SPM 套件
 │       ├── Package.swift
+│       ├── Frameworks/               # TailscaleKit.xcframework（腳本產生，不進版控）
 │       ├── Sources/
 │       │   ├── CajexDomain/          # 純 Swift 核心（Entity / Domain / DTO / VO / I* 協定）
 │       │   ├── CajexApplication/     # UseCases（連線狀態機、配對/憑證、非等冪防護）
 │       │   ├── CajexInfrastructure/  # Connect-RPC Proxy、iOS Keychain、NWPathMonitor
 │       │   └── CajexFeatures/        # SwiftUI 畫面與 @Observable ViewModels
 │       └── Tests/                    # Swift Testing 單元測試（可用 swift test 快速執行）
+├── Scripts/build-libtailscale-xcframework.sh  # 以 Go + Xcode 建置 TailscaleKit.xcframework
 ├── CLAUDE.md                         # 開發規範導覽
 └── .claude/rules/                    # 專案架構、命名與測試規範
 ```
+
+## 內嵌 Tailscale（不需另外安裝 Tailscale App）
+
+Cajex Mobile 以官方 [`tailscale/libtailscale`](https://github.com/tailscale/libtailscale)（`TailscaleKit`）在 App 內啟動
+userspace Tailscale 節點：
+
+- 節點身分與登入狀態存放於 `Application Support/tailscale_state`，重啟後維持同一個 Tailscale 節點。
+- 尚未登入 tailnet 時，「新增連線」畫面會出現「登入 Tailscale 網路」，以 `ASWebAuthenticationSession` 在 App 內完成一次性登入。
+- `DaemonProxy` 在節點執行中時，透過節點的 loopback SOCKS `URLSession`（`URLSessionConfiguration.tailscaleSession(node)`）呼叫 Daemon。
+
+### 啟用 TailscaleKit（一次性）
+
+`TailscaleKit.xcframework` 體積大（約 70 MB），不進版控；以腳本從官方原始碼重現：
+
+```bash
+Scripts/build-libtailscale-xcframework.sh   # 需要 Go 與 Xcode 16.1+
+```
+
+產物安裝於 `Packages/CajexKit/Frameworks/TailscaleKit.xcframework`（已在 `.gitignore`）。`Package.swift` 偵測到它就自動以
+iOS 專用 `binaryTarget` 連結進 `CajexInfrastructure`，`#if canImport(TailscaleKit)` 即啟用內嵌節點；Domain / Application / Features 完全不需修改。
+沒有這個檔案時套件仍可編譯與測試（macOS `swift test`），節點會回報 `failed`，`DaemonProxy` 改走系統網路（例如裝置上原本就開著的 Tailscale App）。
 
 ## 快速開始
 
@@ -40,8 +63,9 @@ cajex remote pair
 
 1. 使用 Xcode 開啟 `App/CajexMobile.xcodeproj`。
 2. 在 Signing & Capabilities 設定您的 Apple Development Team。
-3. 確認 iPhone 已開啟系統 **Tailscale App** 並登入同一個 tailnet。
-4. 建置並執行於 iPhone 實機或 Simulator，進入「連線與配對」頁掃描 QR 碼或輸入一次性配對碼。
+3. 先執行 `Scripts/build-libtailscale-xcframework.sh` 取得 `TailscaleKit.xcframework`（見上節）。
+4. 建置並執行於 iPhone 實機或 Simulator，進入「連線」頁點選 **+ 新增連線**：先「登入 Tailscale 網路」，再輸入主機 Tailscale 位址與 6 位數配對碼（`NNN-NNN`，亦接受 8 碼）或掃描 QR 碼。
+5. 「連線」頁可同時保存多台主機（Keychain），點選即可切換使用中主機，左滑刪除會先撤銷此裝置再清除 Keychain 憑證。
 
 ### 3. 執行 SPM 單元測試
 

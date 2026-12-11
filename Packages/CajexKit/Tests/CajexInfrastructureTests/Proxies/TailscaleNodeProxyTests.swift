@@ -1,0 +1,37 @@
+import Foundation
+import Testing
+import CajexDomain
+import CajexInfrastructure
+
+@Suite("TailscaleNodeProxy")
+struct TailscaleNodeProxyTests {
+    private func makeProxy() -> TailscaleNodeProxy {
+        TailscaleNodeProxy(
+            stateDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("tailscale_state_\(UUID().uuidString)"),
+            hostname: "cajex-ios-Test iPhone"
+        )
+    }
+
+    @Test("macOS 主機測試環境未內嵌 TailscaleKit 時，節點回報失敗並讓呼叫端改用系統網路")
+    func withoutTailscaleKitReportsFailure() async {
+        let proxy = makeProxy()
+
+        let status = await proxy.start()
+
+        guard case .failed = status else {
+            Issue.record("預期 failed，實際為 \(status)")
+            return
+        }
+        #expect(await proxy.makeSession(requestTimeout: 5, resourceTimeout: 10) == nil)
+    }
+
+    @Test("停止後狀態為已停止")
+    func stopResetsStatus() async {
+        let proxy = makeProxy()
+        _ = await proxy.start()
+
+        await proxy.stop()
+
+        #expect(await proxy.currentStatus() == .stopped)
+    }
+}
