@@ -50,6 +50,7 @@ public final class QRScannerViewController: UIViewController, @preconcurrency AV
     }
 
     private func configureCaptureSession() {
+        // Any camera failure falls through to the fallback label below, which tells the user to type the code instead.
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device),
               captureSession.canAddInput(input)

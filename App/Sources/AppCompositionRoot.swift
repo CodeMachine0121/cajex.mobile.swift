@@ -18,39 +18,51 @@ public final class AppCompositionRoot {
     private let agentUseCase: AgentControlUseCase
     private let workspaceUseCase: ProjectWorkspaceUseCase
 
+    private let connectionUseCase: ConnectionUseCase
+
     public init() {
-        let remoteProxy = ConnectDaemonProxy()
-        let credentialRepository = KeychainCredentialRepository()
-        let networkPathProxy = SystemNetworkPathProxy()
-        let clockProxy = SystemClockProxy()
-
-        let connectionUseCase = ConnectionUseCase(
-            remoteProxy: remoteProxy,
-            credentialRepository: credentialRepository,
-            clockProxy: clockProxy
-        )
-        let workspaceUseCase = ProjectWorkspaceUseCase(
-            connectionUseCase: connectionUseCase,
-            remoteProxy: remoteProxy
-        )
-        let agentUseCase = AgentControlUseCase(
-            connectionUseCase: connectionUseCase,
-            remoteProxy: remoteProxy
-        )
-
         #if canImport(UIKit)
         let defaultName = UIDevice.current.name
         #else
         let defaultName = "iPhone"
         #endif
 
+        // The embedded Tailscale node persists its identity under Application Support/tailscale_state.
+        let tailscaleStateDirectory = URL.applicationSupportDirectory
+            .appending(path: "tailscale_state", directoryHint: .isDirectory)
+        let tailscaleNodeProxy = TailscaleNodeProxy(
+            stateDirectoryURL: tailscaleStateDirectory,
+            hostname: "cajex-ios-\(defaultName)"
+        )
+        let daemonProxy = DaemonProxy(tailscaleNodeProxy: tailscaleNodeProxy)
+        let credentialRepository = CredentialRepository()
+        let networkPathMonitor = NetworkPathMonitor()
+        let clockProxy = SystemClockProxy()
+
+        let connectionUseCase = ConnectionUseCase(
+            daemonProxy: daemonProxy,
+            credentialRepository: credentialRepository,
+            clockProxy: clockProxy,
+            tailscaleNodeProxy: tailscaleNodeProxy
+        )
+        let workspaceUseCase = ProjectWorkspaceUseCase(
+            connectionUseCase: connectionUseCase,
+            daemonProxy: daemonProxy
+        )
+        let agentUseCase = AgentControlUseCase(
+            connectionUseCase: connectionUseCase,
+            daemonProxy: daemonProxy
+        )
+
         let connectionVM = ConnectionViewModel(
             connectionUseCase: connectionUseCase,
             workspaceUseCase: workspaceUseCase,
-            networkPathProxy: networkPathProxy,
+            tailscaleNodeUseCase: TailscaleNodeUseCase(tailscaleNodeProxy: tailscaleNodeProxy),
+            networkPathMonitor: networkPathMonitor,
             defaultDeviceName: defaultName
         )
 
+        self.connectionUseCase = connectionUseCase
         self.agentUseCase = agentUseCase
         self.workspaceUseCase = workspaceUseCase
         self.connectionViewModel = connectionVM
@@ -61,6 +73,13 @@ public final class AppCompositionRoot {
         self.allAgentsViewModel = AgentsViewModel(
             agentUseCase: agentUseCase,
             connectionViewModel: connectionVM
+        )
+    }
+
+    public func makeAddConnectionViewModel() -> AddConnectionViewModel {
+        AddConnectionViewModel(
+            connectionUseCase: connectionUseCase,
+            connectionViewModel: connectionViewModel
         )
     }
 

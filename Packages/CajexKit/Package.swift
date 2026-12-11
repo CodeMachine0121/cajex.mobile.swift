@@ -1,5 +1,24 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+// The embedded Tailscale node needs `TailscaleKit.xcframework` (iOS device + simulator), built from
+// github.com/tailscale/libtailscale by `Scripts/build-libtailscale-xcframework.sh`.
+// When it is present it is linked into CajexInfrastructure for iOS and `#if canImport(TailscaleKit)` activates
+// the embedded userspace Tailscale node; without it the package still builds and runs (macOS host tests).
+let tailscaleKitPath = "Frameworks/TailscaleKit.xcframework"
+let packageDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let hasTailscaleKit = FileManager.default.fileExists(
+    atPath: packageDirectory.appendingPathComponent(tailscaleKitPath).path
+)
+
+let infrastructureDependencies: [Target.Dependency] = hasTailscaleKit
+    ? ["CajexDomain", .target(name: "TailscaleKit", condition: .when(platforms: [.iOS]))]
+    : ["CajexDomain"]
+
+let tailscaleKitTargets: [Target] = hasTailscaleKit
+    ? [.binaryTarget(name: "TailscaleKit", path: tailscaleKitPath)]
+    : []
 
 let package = Package(
     name: "CajexKit",
@@ -26,10 +45,10 @@ let package = Package(
             dependencies: ["CajexDomain"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-        // Concrete proxies and repositories: Connect-RPC, Keychain, Network monitor.
+        // Concrete proxies, repositories and monitors: Connect-RPC, embedded Tailscale node, Keychain, NWPathMonitor.
         .target(
             name: "CajexInfrastructure",
-            dependencies: ["CajexDomain"],
+            dependencies: infrastructureDependencies,
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // SwiftUI screens and @Observable view models: never imports CajexInfrastructure.
@@ -53,5 +72,5 @@ let package = Package(
             dependencies: ["CajexDomain", "CajexInfrastructure"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-    ]
+    ] + tailscaleKitTargets
 )

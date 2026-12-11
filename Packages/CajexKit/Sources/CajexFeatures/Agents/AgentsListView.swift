@@ -79,7 +79,7 @@ public struct AgentsListView: View {
                 }
             }
         }
-        .navigationTitle(scopedProject == nil ? "Agents" : scopedProject!.name)
+        .navigationTitle(scopedProject?.name ?? "Agents")
         .toolbar {
             if scopedProject != nil, connectionViewModel.status.isAuthenticated {
                 ToolbarItem(placement: .primaryAction) {

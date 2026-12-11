@@ -1,8 +1,9 @@
 import Foundation
+import CajexDomain
 
 /// Pure stateless technical utility that strips ANSI/VT terminal control sequences from PTY byte streams
 /// so agent output is readable on mobile screens without raw escape codes.
-public struct TerminalTextSanitizer: Sendable {
+public struct TerminalTextSanitizer: ITerminalTextSanitizer {
     public init() {}
 
     public func sanitize(_ raw: String) -> String {

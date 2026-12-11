@@ -39,6 +39,7 @@ public final class ChangesViewModel {
 
             var summaries: [String: ChangeSummaryDto] = [:]
             for worktree in loadedWorktrees {
+                // A worktree whose summary fails to load is simply shown without a summary; other worktrees still render.
                 if let summary = try? await workspaceUseCase.loadChangeSummary(
                     projectId: project.projectId,
                     worktreeId: worktree.worktreeId

@@ -63,7 +63,7 @@ public struct ConnectionStatusBanner: View {
             return reason
         case .unpaired(let endpoint, let notice):
             if let notice, !notice.isEmpty { return notice }
-            return endpoint.isEmpty ? "請輸入 Daemon 位址與一次性配對碼" : "已連上 \(endpoint)，等待裝置配對"
+            return endpoint.isEmpty ? "請到「連線」頁點選 + 新增連線" : "已連上 \(endpoint)，等待裝置配對"
         case .connectedAuthenticated(let endpoint, let deviceName, let version):
             return "\(deviceName) · \(endpoint) (v\(version))"
         case .reconnecting(_, let detail):

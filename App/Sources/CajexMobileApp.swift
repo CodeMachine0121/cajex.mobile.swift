@@ -9,6 +9,9 @@ struct CajexMobileApp: App {
         WindowGroup {
             MainTabView(
                 connectionViewModel: compositionRoot.connectionViewModel,
+                addConnectionViewModelFactory: {
+                    compositionRoot.makeAddConnectionViewModel()
+                },
                 projectsViewModel: compositionRoot.projectsViewModel,
                 allAgentsViewModel: compositionRoot.allAgentsViewModel,
                 agentsViewModelFactory: { project in

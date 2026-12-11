@@ -7,21 +7,31 @@ public struct MainTabView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private let connectionViewModel: ConnectionViewModel
+    private let addConnectionViewModelFactory: () -> AddConnectionViewModel
     private let projectsViewModel: ProjectsViewModel
     private let allAgentsViewModel: AgentsViewModel
     private let agentsViewModelFactory: (ProjectDto) -> AgentsViewModel
     private let changesViewModelFactory: (ProjectDto) -> ChangesViewModel
 
     @State private var hasBeenInBackground = false
+    @State private var selectedTab: Tab = .connections
+
+    private enum Tab: Hashable {
+        case projects
+        case agents
+        case connections
+    }
 
     public init(
         connectionViewModel: ConnectionViewModel,
+        addConnectionViewModelFactory: @escaping () -> AddConnectionViewModel,
         projectsViewModel: ProjectsViewModel,
         allAgentsViewModel: AgentsViewModel,
         agentsViewModelFactory: @escaping (ProjectDto) -> AgentsViewModel,
         changesViewModelFactory: @escaping (ProjectDto) -> ChangesViewModel
     ) {
         self.connectionViewModel = connectionViewModel
+        self.addConnectionViewModelFactory = addConnectionViewModelFactory
         self.projectsViewModel = projectsViewModel
         self.allAgentsViewModel = allAgentsViewModel
         self.agentsViewModelFactory = agentsViewModelFactory
@@ -37,7 +47,7 @@ public struct MainTabView: View {
             }
             Divider()
 
-            TabView {
+            TabView(selection: $selectedTab) {
                 NavigationStack {
                     ProjectsListView(
                         viewModel: projectsViewModel,
@@ -49,6 +59,7 @@ public struct MainTabView: View {
                 .tabItem {
                     Label("專案", systemImage: "folder.fill")
                 }
+                .tag(Tab.projects)
 
                 NavigationStack {
                     AgentsListView(
@@ -59,13 +70,19 @@ public struct MainTabView: View {
                 .tabItem {
                     Label("Agents", systemImage: "cpu")
                 }
+                .tag(Tab.agents)
 
                 NavigationStack {
-                    PairingView(viewModel: connectionViewModel)
+                    ConnectionsHomeView(
+                        viewModel: connectionViewModel,
+                        addConnectionViewModelFactory: addConnectionViewModelFactory,
+                        onPaired: { selectedTab = .projects }
+                    )
                 }
                 .tabItem {
-                    Label("連線與配對", systemImage: "network")
+                    Label("連線", systemImage: "network")
                 }
+                .tag(Tab.connections)
             }
         }
         .task {

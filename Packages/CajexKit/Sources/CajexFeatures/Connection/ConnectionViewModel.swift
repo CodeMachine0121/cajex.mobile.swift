@@ -3,44 +3,48 @@ import Observation
 import CajexDomain
 import CajexApplication
 
-/// Drives the four-state connection banner, one-time QR/code pairing, background/network reconnect orchestration,
-/// and remote device revocation cleanup.
+/// Drives the four-state connection banner, the embedded Tailscale node status, the saved host connections
+/// (switch / delete), background/network reconnect orchestration, and high-risk Daemon shutdown.
 @MainActor
 @Observable
 public final class ConnectionViewModel {
     public private(set) var status: ConnectionStatusVo = .unpaired(endpoint: "", notice: nil)
+    public private(set) var tailscaleStatus: TailscaleNodeStatusVo = .stopped
+    public private(set) var connections: [SavedConnectionDto] = []
+    public private(set) var lastEndpoint: String = ""
     public private(set) var reconnectEpoch: Int = 0
     public private(set) var isBusy: Bool = false
     public private(set) var errorMessage: String?
+    public private(set) var noticeMessage: String?
     public private(set) var lastNetworkSummary: String = "監聽中"
 
-    public var endpointInput: String = ""
-    public var pairingCodeInput: String = ""
-    public var deviceNameInput: String = "My iPhone"
+    public let defaultDeviceName: String
 
     private let connectionUseCase: ConnectionUseCase
     private let workspaceUseCase: ProjectWorkspaceUseCase
-    private let networkPathProxy: any INetworkPathProxy
+    private let tailscaleNodeUseCase: TailscaleNodeUseCase
+    private let networkPathMonitor: any INetworkPathMonitor
     private var networkTask: Task<Void, Never>?
+    private var tailscaleTask: Task<Void, Never>?
 
     public init(
         connectionUseCase: ConnectionUseCase,
         workspaceUseCase: ProjectWorkspaceUseCase,
-        networkPathProxy: any INetworkPathProxy,
+        tailscaleNodeUseCase: TailscaleNodeUseCase,
+        networkPathMonitor: any INetworkPathMonitor,
         defaultDeviceName: String = "My iPhone"
     ) {
         self.connectionUseCase = connectionUseCase
         self.workspaceUseCase = workspaceUseCase
-        self.networkPathProxy = networkPathProxy
-        self.deviceNameInput = defaultDeviceName
+        self.tailscaleNodeUseCase = tailscaleNodeUseCase
+        self.networkPathMonitor = networkPathMonitor
+        self.defaultDeviceName = defaultDeviceName
     }
 
     public func startMonitoringAndConnect() async {
-        if let saved = await connectionUseCase.savedEndpointAndDevice() {
-            endpointInput = saved.endpoint
-            deviceNameInput = saved.device.name
-        }
+        startTailscaleObserverIfNeeded()
         startNetworkObserverIfNeeded()
+        await reloadConnections()
         await refreshConnection(markReconnecting: false, reason: nil)
     }
 
@@ -58,28 +62,19 @@ public final class ConnectionViewModel {
         errorMessage = nil
         defer { isBusy = false }
 
-        let nextStatus = await connectionUseCase.evaluateConnection(preferredEndpointRaw: endpointInput)
+        let nextStatus = await connectionUseCase.evaluateConnection(preferredEndpointRaw: lastEndpoint)
         status = nextStatus
+        await reloadConnections()
         if nextStatus.isAuthenticated {
             reconnectEpoch &+= 1
         }
     }
 
-    public func pairManually() async {
-        isBusy = true
-        errorMessage = nil
-        defer { isBusy = false }
-
+    public func reloadConnections() async {
         do {
-            status = try await connectionUseCase.pair(
-                input: PairDeviceInputDto(
-                    endpointRaw: endpointInput,
-                    pairingCode: pairingCodeInput,
-                    deviceName: deviceNameInput
-                )
-            )
-            pairingCodeInput = ""
-            reconnectEpoch &+= 1
+            let snapshot = try await connectionUseCase.savedConnections()
+            connections = snapshot.connections
+            lastEndpoint = snapshot.lastEndpoint
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
         } catch {
@@ -87,31 +82,49 @@ public final class ConnectionViewModel {
         }
     }
 
-    public func pairFromQRCode(_ qrURIString: String) async {
+    /// Called by the add-connection flow once the Daemon issued credentials and they were stored in Keychain.
+    public func handlePaired(status pairedStatus: ConnectionStatusVo) async {
+        status = pairedStatus
+        noticeMessage = nil
+        errorMessage = nil
+        await reloadConnections()
+        reconnectEpoch &+= 1
+    }
+
+    public func activate(connectionId: String) async {
+        guard connections.first(where: { $0.connectionId == connectionId })?.isActive == false else { return }
         isBusy = true
         errorMessage = nil
-        defer { isBusy = false }
-
+        noticeMessage = nil
         do {
-            status = try await connectionUseCase.pair(qrURIString: qrURIString, deviceName: deviceNameInput)
-            if let saved = await connectionUseCase.savedEndpointAndDevice() {
-                endpointInput = saved.endpoint
+            try await connectionUseCase.activateConnection(connectionId: connectionId)
+        } catch let domainError as DomainError {
+            errorMessage = domainError.userMessage
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isBusy = false
+        await refreshConnection(markReconnecting: true, reason: "正在切換主機連線...")
+    }
+
+    public func delete(connectionId: String) async {
+        isBusy = true
+        errorMessage = nil
+        noticeMessage = nil
+        do {
+            let result = try await connectionUseCase.deleteConnection(connectionId: connectionId)
+            if let failure = result.remoteFailureMessage {
+                noticeMessage = "已刪除本機連線，但主機端撤銷未完成：\(failure)"
+            } else {
+                noticeMessage = "已在主機端撤銷此裝置，並清除本機 Keychain 憑證。"
             }
-            pairingCodeInput = ""
-            reconnectEpoch &+= 1
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    public func unpair(revokeOnDaemon: Bool) async {
-        isBusy = true
-        errorMessage = nil
-        defer { isBusy = false }
-
-        status = await connectionUseCase.unpairCurrentDevice(revokeOnDaemon: revokeOnDaemon)
+        isBusy = false
+        await refreshConnection(markReconnecting: false, reason: nil)
     }
 
     public func stopRemoteDaemon() async {
@@ -138,9 +151,24 @@ public final class ConnectionViewModel {
         }
     }
 
+    private func startTailscaleObserverIfNeeded() {
+        guard tailscaleTask == nil else { return }
+        let stream = tailscaleNodeUseCase.statusUpdates()
+        tailscaleTask = Task { [weak self] in
+            for await nodeStatus in stream {
+                guard let self else { break }
+                let becameRunning = nodeStatus.isRunning && !self.tailscaleStatus.isRunning
+                self.tailscaleStatus = nodeStatus
+                if becameRunning {
+                    await self.refreshConnection(markReconnecting: false, reason: nil)
+                }
+            }
+        }
+    }
+
     private func startNetworkObserverIfNeeded() {
         guard networkTask == nil else { return }
-        let stream = networkPathProxy.pathUpdates()
+        let stream = networkPathMonitor.pathUpdates()
         networkTask = Task { [weak self] in
             var previousInterface: String?
             var wasSatisfied: Bool?
@@ -171,9 +199,9 @@ public final class ConnectionViewModel {
         case .connectedAuthenticated(let endpoint, _, _),
              .unpaired(let endpoint, _),
              .reconnecting(let endpoint, _):
-            return endpoint.isEmpty ? endpointInput : endpoint
+            return endpoint.isEmpty ? lastEndpoint : endpoint
         case .tailscaleUnavailable:
-            return endpointInput
+            return lastEndpoint
         }
     }
 }

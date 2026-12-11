@@ -158,6 +158,7 @@ public final class AgentDetailViewModel {
                 }
                 self.isStreaming = false
                 // Refresh snapshot once stream closes so exit code / status is up to date.
+                // Best-effort refresh: a failure here is already surfaced by the stream outcome, so it is safe to ignore.
                 if let latest = try? await self.agentUseCase.getAgent(agentId: agentId) {
                     self.agent = latest
                 }
