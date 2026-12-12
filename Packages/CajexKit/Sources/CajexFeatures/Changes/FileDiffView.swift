@@ -3,11 +3,11 @@ import CajexDomain
 
 /// Mobile Unified Diff Viewer backed by `ChangeService/GetFileChange`, `MarkViewed`, and `UnmarkViewed`.
 public struct FileDiffView: View {
-    @Bindable private var viewModel: FileDiffViewModel
+    @State private var viewModel: FileDiffViewModel
     private let palette = CajexPalette()
 
     public init(viewModel: FileDiffViewModel) {
-        self.viewModel = viewModel
+        self._viewModel = State(initialValue: viewModel)
     }
 
     public var body: some View {
@@ -233,7 +233,7 @@ public struct FileDiffView: View {
     private var navigationFooter: some View {
         HStack(spacing: 10) {
             Button {
-                Task { await viewModel.goToPrevious() }
+                viewModel.goToPrevious()
             } label: {
                 Label("上一個檔案", systemImage: "chevron.left")
                     .font(.caption.weight(.semibold))
@@ -247,10 +247,10 @@ public struct FileDiffView: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 11))
             }
-            .disabled(!viewModel.canGoPrevious || viewModel.isLoading)
+            .disabled(!viewModel.canGoPrevious)
 
             Button {
-                Task { await viewModel.goToNext() }
+                viewModel.goToNext()
             } label: {
                 HStack(spacing: 4) {
                     Text("下一個檔案")
@@ -267,7 +267,7 @@ public struct FileDiffView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 11))
             }
-            .disabled(!viewModel.canGoNext || viewModel.isLoading)
+            .disabled(!viewModel.canGoNext)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

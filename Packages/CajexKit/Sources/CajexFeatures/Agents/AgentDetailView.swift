@@ -3,14 +3,14 @@ import CajexDomain
 
 /// Agent live output streaming & thumb-friendly interactive control view.
 public struct AgentDetailView: View {
-    @Bindable private var viewModel: AgentDetailViewModel
+    @State private var viewModel: AgentDetailViewModel
     private let connectionViewModel: ConnectionViewModel
     private let palette = CajexPalette()
 
     @State private var showingStopConfirm = false
 
     public init(viewModel: AgentDetailViewModel, connectionViewModel: ConnectionViewModel) {
-        self.viewModel = viewModel
+        self._viewModel = State(initialValue: viewModel)
         self.connectionViewModel = connectionViewModel
     }
 
@@ -213,7 +213,13 @@ public struct AgentDetailView: View {
             }
 
             HStack(spacing: 8) {
-                TextField("輸入指令或回覆給 \(viewModel.agent.name)...", text: $viewModel.inputText)
+                TextField(
+                    "輸入指令或回覆給 \(viewModel.agent.name)...",
+                    text: Binding(
+                        get: { viewModel.inputText },
+                        set: { viewModel.inputText = $0 }
+                    )
+                )
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif

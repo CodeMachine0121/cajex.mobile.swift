@@ -100,6 +100,8 @@ public final class AddConnectionViewModel {
                 )
             )
             await finishPairing(with: pairedStatus)
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
         } catch {
@@ -115,6 +117,8 @@ public final class AddConnectionViewModel {
         do {
             let pairedStatus = try await connectionUseCase.pair(qrURIString: qrURIString, deviceName: deviceNameInput)
             await finishPairing(with: pairedStatus)
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
         } catch {

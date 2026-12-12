@@ -13,7 +13,7 @@ public struct AddConnectionView: View {
 
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.dismiss) private var dismiss
-    @Bindable private var viewModel: AddConnectionViewModel
+    @State private var viewModel: AddConnectionViewModel
     private let onPaired: () -> Void
     private let palette = CajexPalette()
 
@@ -25,7 +25,7 @@ public struct AddConnectionView: View {
         initialMode: PairingMode = .qrCode,
         onPaired: @escaping () -> Void
     ) {
-        self.viewModel = viewModel
+        self._viewModel = State(initialValue: viewModel)
         self._mode = State(initialValue: initialMode)
         self.onPaired = onPaired
     }
@@ -179,7 +179,13 @@ public struct AddConnectionView: View {
                 Text("此 iPhone 的顯示名稱")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.textSecondary)
-                TextField("例如：James 的 iPhone", text: $viewModel.deviceNameInput)
+                TextField(
+                    "例如：James 的 iPhone",
+                    text: Binding(
+                        get: { viewModel.deviceNameInput },
+                        set: { viewModel.deviceNameInput = $0 }
+                    )
+                )
                     .font(.subheadline)
                     .foregroundStyle(palette.textPrimary)
                     .padding(12)
@@ -199,7 +205,13 @@ public struct AddConnectionView: View {
                 Text("主機 Tailscale 位址（MagicDNS 或 IP）")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.textSecondary)
-                TextField("mac-mini.tailnet.ts.net:41643", text: $viewModel.endpointInput)
+                TextField(
+                    "mac-mini.tailnet.ts.net:41643",
+                    text: Binding(
+                        get: { viewModel.endpointInput },
+                        set: { viewModel.endpointInput = $0 }
+                    )
+                )
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
@@ -258,7 +270,13 @@ public struct AddConnectionView: View {
                 Text("此 iPhone 的顯示名稱")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.textSecondary)
-                TextField("例如：James 的 iPhone", text: $viewModel.deviceNameInput)
+                TextField(
+                    "例如：James 的 iPhone",
+                    text: Binding(
+                        get: { viewModel.deviceNameInput },
+                        set: { viewModel.deviceNameInput = $0 }
+                    )
+                )
                     .font(.subheadline)
                     .foregroundStyle(palette.textPrimary)
                     .padding(12)

@@ -363,4 +363,114 @@ struct ConnectionUseCaseTests {
         #expect(status == .connectedAuthenticated(endpoint: "http://100.64.0.20:41643", deviceName: "iPhone", daemonVersion: "1.2.0"))
         #expect(daemon.recorded.remoteStatusAccessTokens == ["cjx_at_b"])
     }
+
+    // MARK: - 並發競態保護（Actor Reentrancy）
+
+    @Test("進行中的 evaluateConnection() 若在 await 期間發生 disconnect()，必須中止並保留手動中斷狀態")
+    func staleEvaluateAbortedAfterDisconnect() async {
+        let (enteredStream, enteredContinuation) = AsyncStream<Void>.makeStream()
+        let (releaseStream, releaseContinuation) = AsyncStream<Void>.makeStream()
+
+        let daemon = MockDaemonProxy {
+            $0.onCheckHealth = { _ in
+                enteredContinuation.yield()
+                for await _ in releaseStream { break }
+            }
+        }
+        let repository = MockCredentialRepository(stored: SavedConnections(
+            credentials: [hostA],
+            activeConnectionId: hostA.toDomain().connectionId
+        ))
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        let evaluateTask = Task { await useCase.evaluateConnection() }
+        for await _ in enteredStream { break }
+
+        let disconnected = await useCase.disconnect()
+        #expect(disconnected == .disconnected(endpoint: hostA.endpointURLString, host: "100.64.0.10"))
+
+        releaseContinuation.yield()
+        releaseContinuation.finish()
+
+        let staleResult = await evaluateTask.value
+        #expect(staleResult == .disconnected(endpoint: hostA.endpointURLString, host: "100.64.0.10"))
+        #expect(daemon.recorded.remoteStatusAccessTokens.isEmpty)
+        #expect(repository.savedHistory.isEmpty)
+
+        // 手動中斷狀態不可被過期請求覆寫
+        let stillDisconnected = await useCase.evaluateConnection(respectManualDisconnect: true)
+        #expect(stillDisconnected == .disconnected(endpoint: hostA.endpointURLString, host: "100.64.0.10"))
+    }
+
+    @Test("進行中的 evaluateConnection() 若在 await 期間發生 selectServer()，過期評估必須中止且不得打舊主機驗證")
+    func staleEvaluateAbortedAfterSelectServer() async throws {
+        let (enteredHostAStream, enteredHostAContinuation) = AsyncStream<Void>.makeStream()
+        let (releaseHostAStream, releaseHostAContinuation) = AsyncStream<Void>.makeStream()
+
+        let daemon = MockDaemonProxy {
+            $0.onCheckHealth = { endpoint in
+                if endpoint.baseURL.absoluteString == "http://100.64.0.10:41643" {
+                    enteredHostAContinuation.yield()
+                    for await _ in releaseHostAStream { break }
+                }
+            }
+        }
+        let repository = MockCredentialRepository(stored: SavedConnections(
+            credentials: [hostA, hostB],
+            activeConnectionId: hostA.toDomain().connectionId
+        ))
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        let staleEvaluateTask = Task { await useCase.evaluateConnection() }
+        for await _ in enteredHostAStream { break }
+
+        let switchedStatus = try await useCase.selectServer(connectionId: hostB.toDomain().connectionId)
+        #expect(switchedStatus == .connectedAuthenticated(endpoint: "http://100.64.0.20:41643", deviceName: "iPhone", daemonVersion: "1.2.0"))
+
+        releaseHostAContinuation.yield()
+        releaseHostAContinuation.finish()
+
+        let staleResult = await staleEvaluateTask.value
+        #expect(staleResult == switchedStatus)
+        #expect(daemon.recorded.remoteStatusAccessTokens == ["cjx_at_b"])
+    }
+
+    @Test("換發 Token 期間若該主機已被刪除，refreshCredential 不得將已刪除主機寫回 Keychain")
+    func refreshCredentialDoesNotResurrectDeletedServer() async {
+        let (enteredRefreshStream, enteredRefreshContinuation) = AsyncStream<Void>.makeStream()
+        let (releaseRefreshStream, releaseRefreshContinuation) = AsyncStream<Void>.makeStream()
+
+        let expiring = makeCredential(
+            endpoint: "http://100.64.0.10:41643",
+            deviceId: "dev-a",
+            accessToken: "cjx_at_old",
+            accessTokenValidFor: 30,
+            refreshToken: "cjx_rt_old"
+        )
+        let daemon = MockDaemonProxy {
+            $0.refreshResult = .success(makeIssuedSession(deviceId: "dev-a", accessToken: "cjx_at_rotated", refreshToken: "cjx_rt_rotated"))
+            $0.onRefreshToken = { _ in
+                enteredRefreshContinuation.yield()
+                for await _ in releaseRefreshStream { break }
+            }
+        }
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [expiring]))
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        let refreshTask = Task {
+            try await useCase.executeAuthorized(isIdempotent: true) { _, token in token }
+        }
+        for await _ in enteredRefreshStream { break }
+
+        // 模擬並發 deleteConnection 已將此連線自 Keychain 移除
+        repository.setStored(SavedConnections(credentials: []))
+
+        releaseRefreshContinuation.yield()
+        releaseRefreshContinuation.finish()
+
+        await #expect(throws: DomainError.unauthenticated("此連線已移除")) {
+            _ = try await refreshTask.value
+        }
+        #expect(repository.savedHistory.isEmpty)
+    }
 }

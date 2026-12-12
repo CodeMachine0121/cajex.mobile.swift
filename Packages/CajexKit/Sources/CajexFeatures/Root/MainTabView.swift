@@ -34,7 +34,7 @@ public struct MainTabView: View {
 
     public var body: some View {
         Group {
-            if isInWorkspace && connectionViewModel.activeConnection != nil {
+            if isInWorkspace, let activeConnection = connectionViewModel.activeConnection {
                 DaemonWorkspaceView(
                     connectionViewModel: connectionViewModel,
                     projectsViewModel: projectsViewModel,
@@ -47,6 +47,7 @@ public struct MainTabView: View {
                         }
                     }
                 )
+                .id(activeConnection.connectionId)
             } else {
                 NavigationStack {
                     ConnectionsHomeView(
@@ -70,10 +71,11 @@ public struct MainTabView: View {
             await connectionViewModel.startMonitoringAndConnect()
         }
         .onChange(of: connectionViewModel.status) { _, nextStatus in
-            if case .disconnected = nextStatus {
+            switch nextStatus {
+            case .disconnected, .unpaired:
                 isInWorkspace = false
-            } else if case .unpaired = nextStatus, connectionViewModel.connections.isEmpty {
-                isInWorkspace = false
+            case .connectedAuthenticated, .reconnecting, .tailscaleUnavailable:
+                break
             }
         }
         .onChange(of: scenePhase) { _, newPhase in

@@ -72,5 +72,10 @@ let package = Package(
             dependencies: ["CajexDomain", "CajexInfrastructure"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
+        .testTarget(
+            name: "CajexFeaturesTests",
+            dependencies: ["CajexDomain", "CajexApplication", "CajexFeatures"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
     ] + tailscaleKitTargets
 )

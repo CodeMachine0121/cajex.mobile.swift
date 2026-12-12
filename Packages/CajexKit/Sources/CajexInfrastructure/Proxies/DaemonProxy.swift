@@ -387,7 +387,11 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                                 if let endStream = try? decoder.decode(ConnectEndStreamWire.self, from: frame.payload),
                                    let wireError = endStream.error
                                 {
-                                    throw mapConnectError(code: wireError.code ?? "", message: wireError.message ?? "stream ended with error")
+                                    throw mapConnectError(
+                                        code: wireError.code ?? "",
+                                        message: wireError.message ?? "stream ended with error",
+                                        procedure: "/cajex.agent.v1.AgentService/StreamOutput"
+                                    )
                                 }
                                 continuation.finish()
                                 return
@@ -407,12 +411,16 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                         }
                     }
                     continuation.finish()
-                } catch is CancellationError {
-                    continuation.finish()
                 } catch let domainError as DomainError {
                     continuation.finish(throwing: domainError)
                 } catch {
-                    continuation.finish(throwing: mapTransportError(error))
+                    if error is CancellationError {
+                        continuation.finish(throwing: error)
+                    } else if let urlError = error as? URLError, urlError.code == .cancelled {
+                        continuation.finish(throwing: CancellationError())
+                    } else {
+                        continuation.finish(throwing: mapTransportError(error))
+                    }
                 }
             }
 
@@ -494,6 +502,12 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
             let session = await activeSession()
             (data, response) = try await session.data(for: request)
         } catch {
+            if error is CancellationError {
+                throw error
+            }
+            if let urlError = error as? URLError, urlError.code == .cancelled {
+                throw CancellationError()
+            }
             throw mapTransportError(error)
         }
 
@@ -504,7 +518,11 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         if httpResponse.statusCode >= 400 {
             // Non-Connect error bodies fall through to the HTTP status mapping below.
             if let connectError = try? JSONDecoder().decode(ConnectErrorWire.self, from: data) {
-                throw mapConnectError(code: connectError.code ?? "", message: connectError.message ?? "HTTP \(httpResponse.statusCode)")
+                throw mapConnectError(
+                    code: connectError.code ?? "",
+                    message: connectError.message ?? "HTTP \(httpResponse.statusCode)",
+                    procedure: procedure
+                )
             }
             if httpResponse.statusCode == 401 {
                 throw DomainError.unauthenticated("未授權 (HTTP 401)")
@@ -531,7 +549,7 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         return tailscaleSession ?? directSession
     }
 
-    private func mapConnectError(code: String, message: String) -> DomainError {
+    private func mapConnectError(code: String, message: String, procedure: String = "") -> DomainError {
         switch code {
         case "unauthenticated":
             if message.localizedCaseInsensitiveContains("pairing code") {
@@ -545,7 +563,10 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         case "failed_precondition":
             return .failedPrecondition(message)
         case "invalid_argument":
-            return .invalidPairingPayload(message)
+            if procedure.hasSuffix("/PairDevice") || message.localizedCaseInsensitiveContains("pairing") {
+                return .invalidPairingPayload(message)
+            }
+            return .invalidArgument(message)
         case "deadline_exceeded":
             return .networkTimeout(message)
         case "unavailable":

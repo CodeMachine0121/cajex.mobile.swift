@@ -27,6 +27,8 @@ public final class ConnectionViewModel {
     private let networkPathMonitor: any INetworkPathMonitor
     private var networkTask: Task<Void, Never>?
     private var tailscaleTask: Task<Void, Never>?
+    private var connectionOperationEpoch: UInt64 = 0
+    private var cancelActiveOperation: (() -> Void)?
 
     public init(
         connectionUseCase: ConnectionUseCase,
@@ -83,23 +85,12 @@ public final class ConnectionViewModel {
         reason: String?,
         respectManualDisconnect: Bool = false
     ) async {
-        let activeEndpoint = currentKnownEndpoint()
-        if markReconnecting, !activeEndpoint.isEmpty {
-            status = .reconnecting(endpoint: activeEndpoint, detail: reason ?? "正在重新連線並同步最新狀態...")
-        }
-        isBusy = true
-        errorMessage = nil
-        defer { isBusy = false }
-
-        let nextStatus = await connectionUseCase.evaluateConnection(
-            preferredEndpointRaw: lastEndpoint,
-            respectManualDisconnect: respectManualDisconnect
+        await performRefreshConnection(
+            markReconnecting: markReconnecting,
+            reason: reason,
+            respectManualDisconnect: respectManualDisconnect,
+            preserveErrorMessage: false
         )
-        status = nextStatus
-        await reloadConnections()
-        if nextStatus.isAuthenticated {
-            reconnectEpoch &+= 1
-        }
     }
 
     public func reloadConnections() async {
@@ -107,6 +98,8 @@ public final class ConnectionViewModel {
             let snapshot = try await connectionUseCase.savedConnections()
             connections = snapshot.connections
             lastEndpoint = snapshot.lastEndpoint
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
         } catch {
@@ -116,10 +109,13 @@ public final class ConnectionViewModel {
 
     /// Called by the add-connection flow once the Daemon issued credentials and they were stored in Keychain.
     public func handlePaired(status pairedStatus: ConnectionStatusVo) async {
+        let epoch = beginConnectionOperation()
+        isBusy = false
         status = pairedStatus
         noticeMessage = nil
         errorMessage = nil
         await reloadConnections()
+        guard connectionOperationEpoch == epoch else { return }
         reconnectEpoch &+= 1
     }
 
@@ -127,6 +123,7 @@ public final class ConnectionViewModel {
     /// Returns `true` when the newly selected server is authenticated and ready for workspace entry.
     @discardableResult
     public func selectServer(connectionId: String) async -> Bool {
+        let epoch = beginConnectionOperation()
         let target = connections.first(where: { $0.connectionId == connectionId })
         if let target {
             status = .reconnecting(endpoint: target.endpoint, detail: "正在切換並連線至 \(target.host)...")
@@ -134,24 +131,44 @@ public final class ConnectionViewModel {
         isBusy = true
         errorMessage = nil
         noticeMessage = nil
-        defer { isBusy = false }
 
-        do {
-            let nextStatus = try await connectionUseCase.selectServer(connectionId: connectionId)
-            status = nextStatus
-            await reloadConnections()
-            if nextStatus.isAuthenticated {
-                reconnectEpoch &+= 1
-                return true
+        let useCase = connectionUseCase
+        let task = Task<Bool, Never> { [weak self] in
+            do {
+                let nextStatus = try await useCase.selectServer(connectionId: connectionId)
+                guard let self, self.connectionOperationEpoch == epoch, !Task.isCancelled else { return false }
+                self.status = nextStatus
+                await self.reloadConnections()
+                guard self.connectionOperationEpoch == epoch, !Task.isCancelled else { return false }
+                self.isBusy = false
+                self.cancelActiveOperation = nil
+                if nextStatus.isAuthenticated {
+                    self.reconnectEpoch &+= 1
+                    return true
+                }
+                return false
+            } catch is CancellationError {
+                if let self, self.connectionOperationEpoch == epoch {
+                    self.isBusy = false
+                    self.cancelActiveOperation = nil
+                }
+                return false
+            } catch let domainError as DomainError {
+                guard let self, self.connectionOperationEpoch == epoch else { return false }
+                self.errorMessage = domainError.userMessage
+                self.isBusy = false
+                self.cancelActiveOperation = nil
+                return false
+            } catch {
+                guard let self, self.connectionOperationEpoch == epoch else { return false }
+                self.errorMessage = error.localizedDescription
+                self.isBusy = false
+                self.cancelActiveOperation = nil
+                return false
             }
-            return false
-        } catch let domainError as DomainError {
-            errorMessage = domainError.userMessage
-            return false
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
         }
+        cancelActiveOperation = { task.cancel() }
+        return await task.value
     }
 
     public func activate(connectionId: String) async {
@@ -160,11 +177,17 @@ public final class ConnectionViewModel {
 
     /// Explicitly disconnects the active session while preserving the server and Keychain credentials.
     public func disconnect() async {
+        let epoch = beginConnectionOperation()
         isBusy = true
         errorMessage = nil
-        defer { isBusy = false }
+        defer {
+            if connectionOperationEpoch == epoch {
+                isBusy = false
+            }
+        }
 
         let disconnectedStatus = await connectionUseCase.disconnect()
+        guard connectionOperationEpoch == epoch else { return }
         status = disconnectedStatus
         noticeMessage = "已中斷與 Daemon Server 的連線，憑證仍保留，可隨時重新連線。"
         reconnectEpoch &+= 1
@@ -173,6 +196,7 @@ public final class ConnectionViewModel {
     /// Reconnects the active saved server after an explicit disconnect or transient outage.
     @discardableResult
     public func reconnect() async -> Bool {
+        let epoch = beginConnectionOperation()
         let activeEndpoint = currentKnownEndpoint()
         if !activeEndpoint.isEmpty {
             status = .reconnecting(endpoint: activeEndpoint, detail: "正在重新連線至 Daemon Server...")
@@ -180,37 +204,66 @@ public final class ConnectionViewModel {
         isBusy = true
         errorMessage = nil
         noticeMessage = nil
-        defer { isBusy = false }
 
-        let nextStatus = await connectionUseCase.reconnect(preferredEndpointRaw: lastEndpoint)
-        status = nextStatus
-        await reloadConnections()
-        if nextStatus.isAuthenticated {
-            reconnectEpoch &+= 1
-            return true
+        let useCase = connectionUseCase
+        let preferredEndpoint = lastEndpoint
+        let task = Task<Bool, Never> { [weak self] in
+            let nextStatus = await useCase.reconnect(preferredEndpointRaw: preferredEndpoint)
+            guard let self, self.connectionOperationEpoch == epoch, !Task.isCancelled else { return false }
+            self.status = nextStatus
+            await self.reloadConnections()
+            guard self.connectionOperationEpoch == epoch, !Task.isCancelled else { return false }
+            self.isBusy = false
+            self.cancelActiveOperation = nil
+            if nextStatus.isAuthenticated {
+                self.reconnectEpoch &+= 1
+                return true
+            }
+            return false
         }
-        return false
+        cancelActiveOperation = { task.cancel() }
+        return await task.value
     }
 
     /// Unpairs and removes a saved Daemon Server (best-effort remote revoke + local Keychain deletion).
     public func delete(connectionId: String) async {
+        let epoch = beginConnectionOperation()
+        let deletingActive = activeConnection?.connectionId == connectionId
         isBusy = true
         errorMessage = nil
         noticeMessage = nil
+        var deleteError: String?
+
         do {
             let result = try await connectionUseCase.deleteConnection(connectionId: connectionId)
+            guard connectionOperationEpoch == epoch else { return }
             if let failure = result.remoteFailureMessage {
                 noticeMessage = "已移除本機主機與憑證，但遠端撤銷未完成：\(failure)"
             } else {
                 noticeMessage = "已在主機端撤銷此裝置，並清除本機 Keychain 憑證。"
             }
+        } catch is CancellationError {
+            if connectionOperationEpoch == epoch {
+                isBusy = false
+            }
+            return
         } catch let domainError as DomainError {
-            errorMessage = domainError.userMessage
+            deleteError = domainError.userMessage
         } catch {
-            errorMessage = error.localizedDescription
+            deleteError = error.localizedDescription
+        }
+
+        guard connectionOperationEpoch == epoch else { return }
+        if let deleteError {
+            errorMessage = deleteError
         }
         isBusy = false
-        await refreshConnection(markReconnecting: false, reason: nil)
+        await performRefreshConnection(
+            markReconnecting: false,
+            reason: nil,
+            respectManualDisconnect: !deletingActive,
+            preserveErrorMessage: deleteError != nil
+        )
     }
 
     public func stopRemoteDaemon() async {
@@ -223,6 +276,8 @@ public final class ConnectionViewModel {
             status = .tailscaleUnavailable(reason: "已向遠端 Cajex Daemon 送出停止請求")
             noticeMessage = "已送出停止遠端 Daemon 指令。"
             reconnectEpoch &+= 1
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             if case .unauthenticated = domainError {
@@ -291,6 +346,50 @@ public final class ConnectionViewModel {
                 }
             }
         }
+    }
+
+    private func beginConnectionOperation() -> UInt64 {
+        cancelActiveOperation?()
+        cancelActiveOperation = nil
+        connectionOperationEpoch &+= 1
+        return connectionOperationEpoch
+    }
+
+    private func performRefreshConnection(
+        markReconnecting: Bool,
+        reason: String?,
+        respectManualDisconnect: Bool,
+        preserveErrorMessage: Bool
+    ) async {
+        let epoch = beginConnectionOperation()
+        let activeEndpoint = currentKnownEndpoint()
+        if markReconnecting, !activeEndpoint.isEmpty {
+            status = .reconnecting(endpoint: activeEndpoint, detail: reason ?? "正在重新連線並同步最新狀態...")
+        }
+        isBusy = true
+        if !preserveErrorMessage {
+            errorMessage = nil
+        }
+
+        let useCase = connectionUseCase
+        let preferredEndpoint = lastEndpoint
+        let task = Task<Void, Never> { [weak self] in
+            let nextStatus = await useCase.evaluateConnection(
+                preferredEndpointRaw: preferredEndpoint,
+                respectManualDisconnect: respectManualDisconnect
+            )
+            guard let self, self.connectionOperationEpoch == epoch, !Task.isCancelled else { return }
+            self.status = nextStatus
+            await self.reloadConnections()
+            guard self.connectionOperationEpoch == epoch, !Task.isCancelled else { return }
+            self.isBusy = false
+            self.cancelActiveOperation = nil
+            if nextStatus.isAuthenticated {
+                self.reconnectEpoch &+= 1
+            }
+        }
+        cancelActiveOperation = { task.cancel() }
+        await task.value
     }
 
     private func currentKnownEndpoint() -> String {

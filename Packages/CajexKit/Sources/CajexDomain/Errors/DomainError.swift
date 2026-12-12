@@ -5,6 +5,7 @@ public enum DomainError: Error, Equatable, Sendable {
     case tailscaleUnavailable(String)
     case invalidEndpoint(String)
     case invalidPairingPayload(String)
+    case invalidArgument(String)
     case pairingCodeInvalid
     case unauthenticated(String)
     case permissionDenied(String)
@@ -23,6 +24,8 @@ public enum DomainError: Error, Equatable, Sendable {
             return "Daemon 位址格式無效：\(detail)"
         case .invalidPairingPayload(let detail):
             return "配對資訊無效：\(detail)"
+        case .invalidArgument(let detail):
+            return "請求參數無效：\(detail)"
         case .pairingCodeInvalid:
             return "配對碼無效、已過期或已使用，請在本機重新產生。"
         case .unauthenticated(let detail):

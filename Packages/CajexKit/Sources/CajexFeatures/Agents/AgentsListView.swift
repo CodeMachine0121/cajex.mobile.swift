@@ -83,24 +83,16 @@ public struct AgentsListView: View {
                 } else {
                     LazyVStack(spacing: 10) {
                         ForEach(filteredAgents) { agent in
-                            NavigationLink {
-                                AgentDetailView(
-                                    viewModel: viewModel.makeDetailViewModel(for: agent),
-                                    connectionViewModel: connectionViewModel
-                                )
-                            } label: {
-                                agentCard(agent)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                if agent.status.isLive {
-                                    Button(role: .destructive) {
-                                        pendingStopAgent = agent
-                                    } label: {
-                                        Label("停止 Agent", systemImage: "stop.circle")
+                            agentCard(agent)
+                                .contextMenu {
+                                    if agent.status.isLive {
+                                        Button(role: .destructive) {
+                                            pendingStopAgent = agent
+                                        } label: {
+                                            Label("停止 Agent", systemImage: "stop.circle")
+                                        }
                                     }
                                 }
-                            }
                         }
                     }
                 }
@@ -112,9 +104,11 @@ public struct AgentsListView: View {
         .refreshable {
             await viewModel.reload()
         }
-        .task(id: "\(connectionViewModel.reconnectEpoch)-\(scopedProject?.projectId ?? "")") {
-            await viewModel.updateScope(projectId: scopedProject?.projectId ?? "")
-            await viewModel.reload()
+        .navigationDestination(for: AgentDto.self) { agent in
+            AgentDetailView(
+                viewModel: viewModel.makeDetailViewModel(for: agent),
+                connectionViewModel: connectionViewModel
+            )
         }
         .sheet(isPresented: $showingStartSheet) {
             if let scopedProject {
@@ -128,7 +122,9 @@ public struct AgentsListView: View {
                     )
                     if started != nil {
                         showingStartSheet = false
+                        return nil
                     }
+                    return viewModel.errorMessage ?? "無法啟動 Agent，請檢查 Daemon 狀態後再試。"
                 }
             }
         }
@@ -209,45 +205,51 @@ public struct AgentsListView: View {
 
     private func agentCard(_ agent: AgentDto) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: 8) {
-                if agent.status == .running {
-                    CajexStatusDotView(color: palette.emerald, size: 7)
-                }
-                Text(agent.name.isEmpty ? agent.agentId : agent.name)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(palette.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                AgentStatusBadge(status: agent.status)
-            }
+            NavigationLink(value: agent) {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(alignment: .center, spacing: 8) {
+                        if agent.status == .running {
+                            CajexStatusDotView(color: palette.emerald, size: 7)
+                        }
+                        Text(agent.name.isEmpty ? agent.agentId : agent.name)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        AgentStatusBadge(status: agent.status)
+                    }
 
-            HStack(spacing: 6) {
-                if !agent.program.isEmpty {
-                    CajexPillView(
-                        agent.program,
-                        foreground: palette.textSecondary,
-                        background: palette.pillNeutral,
-                        isMonospaced: true
-                    )
+                    HStack(spacing: 6) {
+                        if !agent.program.isEmpty {
+                            CajexPillView(
+                                agent.program,
+                                foreground: palette.textSecondary,
+                                background: palette.pillNeutral,
+                                isMonospaced: true
+                            )
+                        }
+                        if !agent.role.isEmpty {
+                            CajexPillView(
+                                agent.role,
+                                foreground: palette.textSecondary,
+                                background: palette.pillNeutral
+                            )
+                        }
+                        if !agent.workingDirectory.isEmpty {
+                            let directoryLabel = URL(fileURLWithPath: agent.workingDirectory).lastPathComponent
+                            CajexPillView(
+                                directoryLabel.isEmpty ? agent.workingDirectory : directoryLabel,
+                                foreground: palette.cyan,
+                                background: palette.cyanSoft,
+                                isMonospaced: true
+                            )
+                        }
+                        Spacer(minLength: 0)
+                    }
                 }
-                if !agent.role.isEmpty {
-                    CajexPillView(
-                        agent.role,
-                        foreground: palette.textSecondary,
-                        background: palette.pillNeutral
-                    )
-                }
-                if !agent.workingDirectory.isEmpty {
-                    let directoryLabel = URL(fileURLWithPath: agent.workingDirectory).lastPathComponent
-                    CajexPillView(
-                        directoryLabel.isEmpty ? agent.workingDirectory : directoryLabel,
-                        foreground: palette.cyan,
-                        background: palette.cyanSoft,
-                        isMonospaced: true
-                    )
-                }
-                Spacer(minLength: 0)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
             HStack {
                 if !agent.permissionLevel.isEmpty {
@@ -265,7 +267,7 @@ public struct AgentsListView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                HStack(spacing: 4) {
+                HStack(spacing: 8) {
                     if agent.status.isLive {
                         Button {
                             pendingStopAgent = agent
@@ -278,10 +280,14 @@ public struct AgentsListView: View {
                                 .background(palette.roseSoft)
                                 .clipShape(Capsule())
                         }
+                        .buttonStyle(.plain)
                     }
-                    Text("檢視串流 ›")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.textMuted)
+                    NavigationLink(value: agent) {
+                        Text("檢視串流 ›")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.textMuted)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }

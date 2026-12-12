@@ -11,8 +11,13 @@ public struct ConnectionsHomeView: View {
     private let onEnterWorkspace: () -> Void
     private let palette = CajexPalette()
 
-    @State private var showingAddConnection = false
-    @State private var addConnectionInitialMode: AddConnectionView.PairingMode = .qrCode
+    private struct AddConnectionPresentation: Identifiable {
+        let id = UUID()
+        let viewModel: AddConnectionViewModel
+        let initialMode: AddConnectionView.PairingMode
+    }
+
+    @State private var addConnectionSheet: AddConnectionPresentation?
     @State private var pendingDeletion: SavedConnectionDto?
     @State private var showingStopDaemonStepOne = false
     @State private var showingStopDaemonFinalAlert = false
@@ -54,12 +59,12 @@ public struct ConnectionsHomeView: View {
         .refreshable {
             await viewModel.refreshConnection(markReconnecting: false, reason: nil)
         }
-        .sheet(isPresented: $showingAddConnection) {
+        .sheet(item: $addConnectionSheet) { presentation in
             AddConnectionView(
-                viewModel: addConnectionViewModelFactory(),
-                initialMode: addConnectionInitialMode
+                viewModel: presentation.viewModel,
+                initialMode: presentation.initialMode
             ) {
-                showingAddConnection = false
+                addConnectionSheet = nil
                 onEnterWorkspace()
             }
         }
@@ -164,8 +169,10 @@ public struct ConnectionsHomeView: View {
                 .accessibilityLabel("重新檢查連線")
 
                 Button {
-                    addConnectionInitialMode = .qrCode
-                    showingAddConnection = true
+                    addConnectionSheet = AddConnectionPresentation(
+                        viewModel: addConnectionViewModelFactory(),
+                        initialMode: .qrCode
+                    )
                 } label: {
                     Image(systemName: "plus")
                         .font(.subheadline.weight(.bold))
@@ -423,8 +430,10 @@ public struct ConnectionsHomeView: View {
 
             HStack(spacing: 10) {
                 Button {
-                    addConnectionInitialMode = .qrCode
-                    showingAddConnection = true
+                    addConnectionSheet = AddConnectionPresentation(
+                        viewModel: addConnectionViewModelFactory(),
+                        initialMode: .qrCode
+                    )
                 } label: {
                     Label("掃描 QR 配對", systemImage: "qrcode.viewfinder")
                         .font(.subheadline.weight(.bold))
@@ -436,8 +445,10 @@ public struct ConnectionsHomeView: View {
                 }
 
                 Button {
-                    addConnectionInitialMode = .manual
-                    showingAddConnection = true
+                    addConnectionSheet = AddConnectionPresentation(
+                        viewModel: addConnectionViewModelFactory(),
+                        initialMode: .manual
+                    )
                 } label: {
                     Label("手動輸入", systemImage: "keyboard")
                         .font(.subheadline.weight(.semibold))
@@ -471,8 +482,10 @@ public struct ConnectionsHomeView: View {
                     .foregroundStyle(palette.textMuted)
                 Spacer()
                 Button {
-                    addConnectionInitialMode = .qrCode
-                    showingAddConnection = true
+                    addConnectionSheet = AddConnectionPresentation(
+                        viewModel: addConnectionViewModelFactory(),
+                        initialMode: .qrCode
+                    )
                 } label: {
                     Text("＋ 新增")
                         .font(.caption.weight(.bold))

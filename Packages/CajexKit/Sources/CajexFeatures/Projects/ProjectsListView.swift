@@ -108,7 +108,14 @@ public struct ProjectsListView: View {
                     title: "尚未完成連線驗證",
                     subtitle: "請先連線至 Daemon Server 後管理遠端專案。"
                 )
-            } else if viewModel.projects.isEmpty && !viewModel.isLoading {
+            } else if viewModel.isLoading && viewModel.projects.isEmpty {
+                HStack {
+                    Spacer()
+                    ProgressView().tint(palette.amber)
+                    Spacer()
+                }
+                .padding(.vertical, 36)
+            } else if viewModel.projects.isEmpty {
                 emptyCard(
                     icon: "folder",
                     title: "目前沒有已註冊專案",

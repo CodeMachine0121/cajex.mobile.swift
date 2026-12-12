@@ -37,6 +37,8 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
         )
         var sendInputResult: Result<Void, DomainError> = .success(())
         var stopDaemonResult: Result<Int32, DomainError> = .success(1)
+        var onCheckHealth: (@Sendable (DaemonEndpointVo) async -> Void)?
+        var onRefreshToken: (@Sendable (String) async -> Void)?
 
         var healthCallCount = 0
         var healthEndpoints: [String] = []
@@ -68,11 +70,15 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
     var recorded: State { state.withLock { $0 } }
 
     func checkHealth(endpoint: DaemonEndpointVo) async throws -> DaemonHealthDto {
-        try state.withLock {
+        let hook = state.withLock {
             $0.healthCallCount += 1
             $0.healthEndpoints.append(endpoint.baseURL.absoluteString)
-            return try $0.healthResult.get()
+            return $0.onCheckHealth
         }
+        if let hook {
+            await hook(endpoint)
+        }
+        return try state.withLock { try $0.healthResult.get() }
     }
 
     func pairDevice(endpoint: DaemonEndpointVo, code: String, deviceName: String, devicePlatform: String) async throws -> IssuedSessionDto {
@@ -83,10 +89,14 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
     }
 
     func refreshDeviceToken(endpoint: DaemonEndpointVo, refreshToken: String) async throws -> IssuedSessionDto {
-        try state.withLock {
+        let hook = state.withLock {
             $0.refreshedTokens.append(refreshToken)
-            return try $0.refreshResult.get()
+            return $0.onRefreshToken
         }
+        if let hook {
+            await hook(refreshToken)
+        }
+        return try state.withLock { try $0.refreshResult.get() }
     }
 
     func getRemoteStatus(endpoint: DaemonEndpointVo, accessToken: String) async throws -> RemoteStatusDto {

@@ -19,6 +19,10 @@ final class MockCredentialRepository: ICredentialRepository, Sendable {
     var savedHistory: [SavedConnections] { state.withLock { $0.savedHistory } }
     var clearCallCount: Int { state.withLock { $0.clearCallCount } }
 
+    func setStored(_ connections: SavedConnections) {
+        state.withLock { $0.loadResult = .success(connections) }
+    }
+
     func load() throws -> SavedConnections {
         try state.withLock { try $0.loadResult.get() }
     }

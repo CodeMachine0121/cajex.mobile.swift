@@ -10,6 +10,7 @@ public final class ChangesViewModel {
     public private(set) var worktrees: [WorktreeDto] = []
     public private(set) var selectedWorktreeId: String?
     public private(set) var summariesByWorktreeId: [String: ChangeSummaryDto] = [:]
+    public private(set) var summaryErrorsByWorktreeId: [String: String] = [:]
     public private(set) var isLoading: Bool = false
     public private(set) var isMutating: Bool = false
     public private(set) var togglingPaths: Set<String> = []
@@ -41,6 +42,11 @@ public final class ChangesViewModel {
         return summariesByWorktreeId[worktree.worktreeId]
     }
 
+    public var selectedSummaryError: String? {
+        guard let worktree = selectedWorktree else { return nil }
+        return summaryErrorsByWorktreeId[worktree.worktreeId]
+    }
+
     public var totalUnviewedCount: Int {
         guard let summary = selectedSummary else { return 0 }
         return max(0, Int(summary.fileCount - summary.viewedCount))
@@ -53,6 +59,7 @@ public final class ChangesViewModel {
             worktrees = []
             selectedWorktreeId = nil
             summariesByWorktreeId = [:]
+            summaryErrorsByWorktreeId = [:]
             feedbackMessage = nil
             errorMessage = nil
         }
@@ -69,6 +76,7 @@ public final class ChangesViewModel {
         guard connectionViewModel.status.isAuthenticated, let project else {
             worktrees = []
             summariesByWorktreeId = [:]
+            summaryErrorsByWorktreeId = [:]
             return
         }
         isLoading = true
@@ -85,16 +93,33 @@ public final class ChangesViewModel {
             }
 
             var summaries: [String: ChangeSummaryDto] = [:]
+            var summaryErrors: [String: String] = [:]
             for worktree in loadedWorktrees {
-                // A worktree whose summary fails to load is simply shown without a summary; other worktrees still render.
-                if let summary = try? await workspaceUseCase.loadChangeSummary(
-                    projectId: project.projectId,
-                    worktreeId: worktree.worktreeId
-                ) {
+                try Task.checkCancellation()
+                do {
+                    let summary = try await workspaceUseCase.loadChangeSummary(
+                        projectId: project.projectId,
+                        worktreeId: worktree.worktreeId
+                    )
                     summaries[worktree.worktreeId] = summary
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let domainError as DomainError {
+                    summaryErrors[worktree.worktreeId] = domainError.userMessage
+                    if case .unauthenticated = domainError {
+                        summariesByWorktreeId = summaries
+                        summaryErrorsByWorktreeId = summaryErrors
+                        await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
+                        return
+                    }
+                } catch {
+                    summaryErrors[worktree.worktreeId] = error.localizedDescription
                 }
             }
             summariesByWorktreeId = summaries
+            summaryErrorsByWorktreeId = summaryErrors
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
@@ -125,6 +150,8 @@ public final class ChangesViewModel {
                 )
             }
             applyViewedState(worktreeId: worktree.worktreeId, path: file.path, isViewed: !file.isViewed)
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
@@ -177,6 +204,8 @@ public final class ChangesViewModel {
                 errorMessage = "合併發生衝突（\(result.conflictingPaths.joined(separator: ", "))），請回到本機處理。"
             }
             await reload()
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
@@ -195,6 +224,8 @@ public final class ChangesViewModel {
             try await workspaceUseCase.removeWorktree(worktreeId: worktree.worktreeId, force: false)
             feedbackMessage = "已刪除 Worktree：\(worktree.branch)"
             await reload()
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)

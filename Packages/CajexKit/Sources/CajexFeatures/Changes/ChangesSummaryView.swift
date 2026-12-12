@@ -9,6 +9,12 @@ public struct ChangesSummaryView: View {
         case unviewed = "僅未閱"
     }
 
+    private struct FileDiffRoute: Hashable, Sendable {
+        let worktree: WorktreeDto
+        let files: [ChangedFileSummaryDto]
+        let initialIndex: Int
+    }
+
     private let viewModel: ChangesViewModel
     private let connectionViewModel: ConnectionViewModel
     private let palette = CajexPalette()
@@ -80,8 +86,14 @@ public struct ChangesSummaryView: View {
             }
         }
         .background(palette.canvas.ignoresSafeArea())
-        .task(id: "\(connectionViewModel.reconnectEpoch)-\(viewModel.project?.projectId ?? "")") {
-            await viewModel.reload()
+        .navigationDestination(for: FileDiffRoute.self) { route in
+            if let diffVM = viewModel.makeFileDiffViewModel(
+                worktree: route.worktree,
+                files: route.files,
+                initialIndex: route.initialIndex
+            ) {
+                FileDiffView(viewModel: diffVM)
+            }
         }
         .confirmationDialog(
             "高風險操作：確定要合併此 Worktree？",
@@ -258,7 +270,7 @@ public struct ChangesSummaryView: View {
                     }
                 }
             }
-        } else {
+        } else if viewModel.isLoading {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small).tint(palette.amber)
                 Text("載入變更摘要中...")
@@ -267,6 +279,38 @@ public struct ChangesSummaryView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(20)
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.title3)
+                    .foregroundStyle(palette.rose)
+                Text("無法載入變更摘要")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(palette.textPrimary)
+                Text(viewModel.selectedSummaryError ?? "請檢查網路或 Daemon 狀態後再試。")
+                    .font(.caption)
+                    .foregroundStyle(palette.textSecondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    Task { await viewModel.reload() }
+                } label: {
+                    Label("重新載入", systemImage: "arrow.clockwise")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.onAmber)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(palette.amber)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(20)
+            .background(palette.surface)
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(palette.roseBorder, lineWidth: 1)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16))
         }
     }
 
@@ -283,55 +327,51 @@ public struct ChangesSummaryView: View {
         let isToggling = viewModel.togglingPaths.contains(file.path)
 
         return HStack(spacing: 10) {
-            if let diffVM = viewModel.makeFileDiffViewModel(worktree: worktree, files: files, initialIndex: index) {
-                NavigationLink {
-                    FileDiffView(viewModel: diffVM)
-                } label: {
-                    HStack(spacing: 10) {
-                        Text(kindBadge(file.kind))
-                            .font(.caption2.monospaced().weight(.bold))
-                            .foregroundStyle(kindColor(file.kind))
-                            .frame(width: 24, height: 24)
-                            .background(kindColor(file.kind).opacity(0.16))
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
+            NavigationLink(value: FileDiffRoute(worktree: worktree, files: files, initialIndex: index)) {
+                HStack(spacing: 10) {
+                    Text(kindBadge(file.kind))
+                        .font(.caption2.monospaced().weight(.bold))
+                        .foregroundStyle(kindColor(file.kind))
+                        .frame(width: 24, height: 24)
+                        .background(kindColor(file.kind).opacity(0.16))
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(fileName)
-                                .font(.subheadline.monospaced().weight(.semibold))
-                                .foregroundStyle(palette.textPrimary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(fileName)
+                            .font(.subheadline.monospaced().weight(.semibold))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+
+                        if !displayDir.isEmpty {
+                            Text(displayDir)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(palette.textMuted)
                                 .lineLimit(1)
-
-                            if !displayDir.isEmpty {
-                                Text(displayDir)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(palette.textMuted)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-
-                            HStack(spacing: 6) {
-                                if file.isBinary {
-                                    Text("BINARY")
-                                        .foregroundStyle(palette.textSecondary)
-                                } else {
-                                    Text("+\(file.addedLines)")
-                                        .foregroundStyle(palette.emerald)
-                                    Text("-\(file.removedLines)")
-                                        .foregroundStyle(palette.rose)
-                                }
-                                if file.changedSinceViewed {
-                                    Text("· 已更新")
-                                        .foregroundStyle(palette.amber)
-                                }
-                            }
-                            .font(.caption2.monospaced().weight(.semibold))
+                                .truncationMode(.middle)
                         }
-                        Spacer(minLength: 4)
+
+                        HStack(spacing: 6) {
+                            if file.isBinary {
+                                Text("BINARY")
+                                    .foregroundStyle(palette.textSecondary)
+                            } else {
+                                Text("+\(file.addedLines)")
+                                    .foregroundStyle(palette.emerald)
+                                Text("-\(file.removedLines)")
+                                    .foregroundStyle(palette.rose)
+                            }
+                            if file.changedSinceViewed {
+                                Text("· 已更新")
+                                    .foregroundStyle(palette.amber)
+                            }
+                        }
+                        .font(.caption2.monospaced().weight(.semibold))
                     }
-                    .contentShape(Rectangle())
+                    Spacer(minLength: 4)
                 }
-                .buttonStyle(.plain)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
             Button {
                 Task { await viewModel.toggleViewed(worktree: worktree, file: file) }

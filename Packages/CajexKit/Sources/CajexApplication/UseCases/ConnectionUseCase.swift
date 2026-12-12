@@ -10,6 +10,8 @@ public actor ConnectionUseCase {
     private let clockProxy: any IClockProxy
     private let tailscaleNodeProxy: any ITailscaleNodeProxy
     private var isManuallyDisconnected = false
+    private var sessionGeneration: UInt64 = 0
+    private var lastKnownStatus: ConnectionStatusVo = .unpaired(endpoint: "", notice: nil)
 
     public init(
         daemonProxy: any IDaemonProxy,
@@ -42,39 +44,62 @@ public actor ConnectionUseCase {
         } catch {
             return .tailscaleUnavailable(reason: error.localizedDescription)
         }
+        if respectManualDisconnect && isManuallyDisconnected {
+            let status = disconnectedStatus(for: saved)
+            lastKnownStatus = status
+            return status
+        }
+        sessionGeneration &+= 1
+        let generation = sessionGeneration
         return await evaluate(
             saved: saved,
             preferredEndpointRaw: preferredEndpointRaw,
-            respectManualDisconnect: respectManualDisconnect
+            respectManualDisconnect: respectManualDisconnect,
+            generation: generation
         )
     }
 
     private func evaluate(
         saved: SavedConnectionsDomain,
         preferredEndpointRaw: String?,
-        respectManualDisconnect: Bool
+        respectManualDisconnect: Bool,
+        generation: UInt64
     ) async -> ConnectionStatusVo {
         if respectManualDisconnect && isManuallyDisconnected {
-            if let active = saved.activeCredential {
-                return .disconnected(endpoint: active.endpointURLString, host: active.toDomain().hostDisplayName)
-            }
-            return .unpaired(endpoint: "", notice: nil)
+            let status = disconnectedStatus(for: saved)
+            lastKnownStatus = status
+            return status
         }
 
         isManuallyDisconnected = false
         let nodeStatus = await tailscaleNodeProxy.start()
+        guard !isSuperseded(generation: generation, respectManualDisconnect: respectManualDisconnect) else {
+            return currentSupersededStatus()
+        }
 
         let savedCredential = saved.activeCredential
         let targetRaw = savedCredential?.endpointURLString ?? preferredEndpointRaw ?? saved.lastEndpointURLString ?? ""
         guard !targetRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return .unpaired(endpoint: "", notice: nil)
+            return recordStatusIfCurrent(
+                .unpaired(endpoint: "", notice: nil),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         }
 
         switch nodeStatus {
         case .needsLogin:
-            return .tailscaleUnavailable(reason: "尚未登入 Tailscale 網路，請到「連線」頁新增連線並登入。")
+            return recordStatusIfCurrent(
+                .tailscaleUnavailable(reason: "尚未登入 Tailscale 網路，請到「連線」頁新增連線並登入。"),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         case .starting:
-            return .tailscaleUnavailable(reason: "內嵌 Tailscale 節點啟動中，就緒後會自動重新連線。")
+            return recordStatusIfCurrent(
+                .tailscaleUnavailable(reason: "內嵌 Tailscale 節點啟動中，就緒後會自動重新連線。"),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         case .stopped, .running, .failed:
             break
         }
@@ -83,53 +108,118 @@ public actor ConnectionUseCase {
         do {
             endpoint = try DaemonEndpointVo(rawInput: targetRaw)
         } catch let domainError as DomainError {
-            return .tailscaleUnavailable(reason: domainError.userMessage)
+            return recordStatusIfCurrent(
+                .tailscaleUnavailable(reason: domainError.userMessage),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         } catch {
-            return .tailscaleUnavailable(reason: error.localizedDescription)
+            return recordStatusIfCurrent(
+                .tailscaleUnavailable(reason: error.localizedDescription),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         }
 
         let health: DaemonHealthDto
         do {
             health = try await daemonProxy.checkHealth(endpoint: endpoint)
+        } catch is CancellationError {
+            return currentSupersededStatus()
         } catch let domainError as DomainError {
-            return .tailscaleUnavailable(reason: domainError.userMessage)
+            return recordStatusIfCurrent(
+                .tailscaleUnavailable(reason: domainError.userMessage),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         } catch {
-            return .tailscaleUnavailable(reason: error.localizedDescription)
+            return recordStatusIfCurrent(
+                .tailscaleUnavailable(reason: error.localizedDescription),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
+        }
+
+        guard !isSuperseded(generation: generation, respectManualDisconnect: respectManualDisconnect) else {
+            return currentSupersededStatus()
         }
 
         guard health.serving else {
-            return .tailscaleUnavailable(reason: "Daemon 尚未進入服務狀態")
+            return recordStatusIfCurrent(
+                .tailscaleUnavailable(reason: "Daemon 尚未進入服務狀態"),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         }
 
         guard let existing = savedCredential else {
-            return .unpaired(endpoint: endpoint.baseURL.absoluteString, notice: nil)
+            return recordStatusIfCurrent(
+                .unpaired(endpoint: endpoint.baseURL.absoluteString, notice: nil),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         }
 
         do {
             let active = try await ensureFreshCredential(existing, endpoint: endpoint)
+            guard !isSuperseded(generation: generation, respectManualDisconnect: respectManualDisconnect) else {
+                return currentSupersededStatus()
+            }
             let remoteStatus = try await daemonProxy.getRemoteStatus(endpoint: endpoint, accessToken: active.accessToken)
+            guard !isSuperseded(generation: generation, respectManualDisconnect: respectManualDisconnect) else {
+                return currentSupersededStatus()
+            }
             let resolvedName = remoteStatus.currentDevice?.name ?? active.deviceName
-            return .connectedAuthenticated(
-                endpoint: endpoint.baseURL.absoluteString,
-                deviceName: resolvedName,
-                daemonVersion: health.version
+            return recordStatusIfCurrent(
+                .connectedAuthenticated(
+                    endpoint: endpoint.baseURL.absoluteString,
+                    deviceName: resolvedName,
+                    daemonVersion: health.version
+                ),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
             )
+        } catch is CancellationError {
+            return currentSupersededStatus()
         } catch DomainError.unauthenticated {
+            guard !isSuperseded(generation: generation, respectManualDisconnect: respectManualDisconnect) else {
+                return currentSupersededStatus()
+            }
             do {
                 try removeCredential(connectionId: existing.toDomain().connectionId)
             } catch let domainError as DomainError {
-                return .tailscaleUnavailable(reason: domainError.userMessage)
+                return recordStatusIfCurrent(
+                    .tailscaleUnavailable(reason: domainError.userMessage),
+                    generation: generation,
+                    respectManualDisconnect: respectManualDisconnect
+                )
             } catch {
-                return .tailscaleUnavailable(reason: error.localizedDescription)
+                return recordStatusIfCurrent(
+                    .tailscaleUnavailable(reason: error.localizedDescription),
+                    generation: generation,
+                    respectManualDisconnect: respectManualDisconnect
+                )
             }
-            return .unpaired(
-                endpoint: endpoint.baseURL.absoluteString,
-                notice: "此裝置憑證已失效或已在主機端撤銷，已清除該連線的本地憑證，請重新配對。"
+            return recordStatusIfCurrent(
+                .unpaired(
+                    endpoint: endpoint.baseURL.absoluteString,
+                    notice: "此裝置憑證已失效或已在主機端撤銷，已清除該連線的本地憑證，請重新配對。"
+                ),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
             )
         } catch let domainError as DomainError {
-            return .tailscaleUnavailable(reason: domainError.userMessage)
+            return recordStatusIfCurrent(
+                .tailscaleUnavailable(reason: domainError.userMessage),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         } catch {
-            return .tailscaleUnavailable(reason: error.localizedDescription)
+            return recordStatusIfCurrent(
+                .tailscaleUnavailable(reason: error.localizedDescription),
+                generation: generation,
+                respectManualDisconnect: respectManualDisconnect
+            )
         }
     }
 
@@ -150,6 +240,7 @@ public actor ConnectionUseCase {
         let saved = try credentialRepository.load().toDomain()
         try credentialRepository.save(saved.activating(connectionId: connectionId).toEntity())
         isManuallyDisconnected = false
+        sessionGeneration &+= 1
     }
 
     /// Switches to another saved Daemon Server and immediately verifies & authenticates its session.
@@ -158,18 +249,25 @@ public actor ConnectionUseCase {
         let updated = try saved.activating(connectionId: connectionId)
         try credentialRepository.save(updated.toEntity())
         isManuallyDisconnected = false
-        return await evaluate(saved: updated, preferredEndpointRaw: nil, respectManualDisconnect: false)
+        sessionGeneration &+= 1
+        let generation = sessionGeneration
+        return await evaluate(
+            saved: updated,
+            preferredEndpointRaw: nil,
+            respectManualDisconnect: false,
+            generation: generation
+        )
     }
 
     /// Explicitly disconnects the active session without deleting local credentials or revoking the paired device.
     public func disconnect() -> ConnectionStatusVo {
         isManuallyDisconnected = true
+        sessionGeneration &+= 1
         do {
             let saved = try credentialRepository.load().toDomain()
-            if let active = saved.activeCredential {
-                return .disconnected(endpoint: active.endpointURLString, host: active.toDomain().hostDisplayName)
-            }
-            return .unpaired(endpoint: "", notice: nil)
+            let result = disconnectedStatus(for: saved)
+            lastKnownStatus = result
+            return result
         } catch let domainError as DomainError {
             return .tailscaleUnavailable(reason: domainError.userMessage)
         } catch {
@@ -180,6 +278,7 @@ public actor ConnectionUseCase {
     /// Clears a manual disconnect and reconnects to the active Daemon Server.
     public func reconnect(preferredEndpointRaw: String? = nil) async -> ConnectionStatusVo {
         isManuallyDisconnected = false
+        sessionGeneration &+= 1
         return await evaluateConnection(preferredEndpointRaw: preferredEndpointRaw, respectManualDisconnect: false)
     }
 
@@ -191,6 +290,8 @@ public actor ConnectionUseCase {
             throw DomainError.notFound("找不到連線 \(connectionId)")
         }
 
+        sessionGeneration &+= 1
+
         let isRemoteRevoked: Bool
         let remoteFailureMessage: String?
         do {
@@ -199,6 +300,8 @@ public actor ConnectionUseCase {
             _ = try await daemonProxy.revokeDevice(endpoint: endpoint, accessToken: fresh.accessToken, deviceId: fresh.deviceId)
             isRemoteRevoked = true
             remoteFailureMessage = nil
+        } catch is CancellationError {
+            throw CancellationError()
         } catch DomainError.unauthenticated {
             // The Daemon already rejects this device, so there is nothing left to revoke remotely.
             isRemoteRevoked = true
@@ -211,10 +314,15 @@ public actor ConnectionUseCase {
             remoteFailureMessage = error.localizedDescription
         }
 
-        try removeCredential(connectionId: connectionId)
-        if saved.activeConnectionId == connectionId {
+        let latestSaved = try credentialRepository.load().toDomain()
+        let wasActive = latestSaved.activeConnectionId == connectionId
+        if latestSaved.credential(connectionId: connectionId) != nil {
+            try credentialRepository.save(latestSaved.removing(connectionId: connectionId).toEntity())
+        }
+        if wasActive {
             isManuallyDisconnected = false
         }
+        sessionGeneration &+= 1
         return DeleteConnectionResultDto(
             connectionId: connectionId,
             isRemoteRevoked: isRemoteRevoked,
@@ -256,6 +364,8 @@ public actor ConnectionUseCase {
 
     private func redeemPairing(payload: PairingPayloadDomain, deviceName: String, devicePlatform: String) async throws -> ConnectionStatusVo {
         isManuallyDisconnected = false
+        sessionGeneration &+= 1
+        let generation = sessionGeneration
         if case .needsLogin = await tailscaleNodeProxy.start() {
             throw DomainError.tailscaleUnavailable("尚未登入 Tailscale 網路，請先點選「登入 Tailscale 網路」。")
         }
@@ -271,11 +381,15 @@ public actor ConnectionUseCase {
         let entity = issued.toCredentialEntity(endpointURLString: payload.endpoint.baseURL.absoluteString)
         let saved = try credentialRepository.load().toDomain()
         try credentialRepository.save(saved.upserting(entity, activate: true).toEntity())
-        return .connectedAuthenticated(
+        let status: ConnectionStatusVo = .connectedAuthenticated(
             endpoint: payload.endpoint.baseURL.absoluteString,
             deviceName: issued.device.name,
             daemonVersion: health.version
         )
+        if generation == sessionGeneration {
+            lastKnownStatus = status
+        }
+        return status
     }
 
     private func loadActiveEndpointAndCredential() async throws -> (DaemonEndpointVo, DeviceCredential) {
@@ -303,20 +417,60 @@ public actor ConnectionUseCase {
             try removeCredential(connectionId: connectionId)
             throw DomainError.unauthenticated("Refresh Token 已過期")
         }
+        let rotated: IssuedSessionDto
         do {
-            let rotated = try await daemonProxy.refreshDeviceToken(endpoint: endpoint, refreshToken: stored.refreshToken)
-            let updated = rotated.toCredentialEntity(endpointURLString: endpoint.baseURL.absoluteString)
-            let saved = try credentialRepository.load().toDomain()
-            try credentialRepository.save(saved.upserting(updated, activate: false).toEntity())
-            return updated
+            rotated = try await daemonProxy.refreshDeviceToken(endpoint: endpoint, refreshToken: stored.refreshToken)
         } catch DomainError.unauthenticated(let detail) {
             try removeCredential(connectionId: connectionId)
             throw DomainError.unauthenticated(detail)
         }
+        let updated = rotated.toCredentialEntity(endpointURLString: endpoint.baseURL.absoluteString)
+        let saved = try credentialRepository.load().toDomain()
+        guard saved.credential(connectionId: connectionId) != nil else {
+            throw DomainError.unauthenticated("此連線已移除")
+        }
+        try credentialRepository.save(saved.upserting(updated, activate: false).toEntity())
+        return updated
     }
 
     private func removeCredential(connectionId: String) throws {
         let saved = try credentialRepository.load().toDomain()
+        guard saved.credential(connectionId: connectionId) != nil else { return }
         try credentialRepository.save(saved.removing(connectionId: connectionId).toEntity())
+    }
+
+    private func isSuperseded(generation: UInt64, respectManualDisconnect: Bool) -> Bool {
+        generation != sessionGeneration || (respectManualDisconnect && isManuallyDisconnected) || Task.isCancelled
+    }
+
+    private func currentSupersededStatus() -> ConnectionStatusVo {
+        if isManuallyDisconnected {
+            do {
+                let saved = try credentialRepository.load().toDomain()
+                return disconnectedStatus(for: saved)
+            } catch {
+                return lastKnownStatus
+            }
+        }
+        return lastKnownStatus
+    }
+
+    private func recordStatusIfCurrent(
+        _ status: ConnectionStatusVo,
+        generation: UInt64,
+        respectManualDisconnect: Bool
+    ) -> ConnectionStatusVo {
+        guard !isSuperseded(generation: generation, respectManualDisconnect: respectManualDisconnect) else {
+            return currentSupersededStatus()
+        }
+        lastKnownStatus = status
+        return status
+    }
+
+    private func disconnectedStatus(for saved: SavedConnectionsDomain) -> ConnectionStatusVo {
+        if let active = saved.activeCredential {
+            return .disconnected(endpoint: active.endpointURLString, host: active.toDomain().hostDisplayName)
+        }
+        return .unpaired(endpoint: "", notice: nil)
     }
 }

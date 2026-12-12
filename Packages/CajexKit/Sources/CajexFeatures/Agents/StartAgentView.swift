@@ -4,7 +4,7 @@ import CajexDomain
 /// Sheet for starting a new remote Agent via `AgentService/StartAgent`.
 public struct StartAgentView: View {
     public let project: ProjectDto
-    public let onStart: (String, String, String, String) async -> Void
+    public let onStart: (String, String, String, String) async -> String?
 
     @Environment(\.dismiss) private var dismiss
     private let palette = CajexPalette()
@@ -14,6 +14,7 @@ public struct StartAgentView: View {
     @State private var permissionLevel = "approve_edits"
     @State private var workingDirectory = ""
     @State private var isSubmitting = false
+    @State private var errorMessage: String?
 
     private let programs: [(id: String, label: String)] = [
         ("", "預設（Daemon 設定）"),
@@ -34,7 +35,7 @@ public struct StartAgentView: View {
 
     public init(
         project: ProjectDto,
-        onStart: @escaping (String, String, String, String) async -> Void
+        onStart: @escaping (String, String, String, String) async -> String?
     ) {
         self.project = project
         self.onStart = onStart
@@ -45,6 +46,10 @@ public struct StartAgentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     projectContextCard
+
+                    if let errorMessage {
+                        errorCallout(errorMessage)
+                    }
 
                     VStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -133,13 +138,15 @@ public struct StartAgentView: View {
 
                         Button {
                             isSubmitting = true
+                            errorMessage = nil
                             Task {
-                                await onStart(
+                                let failure = await onStart(
                                     name.trimmingCharacters(in: .whitespacesAndNewlines),
                                     program,
                                     permissionLevel,
                                     workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
                                 )
+                                errorMessage = failure
                                 isSubmitting = false
                             }
                         } label: {
@@ -189,6 +196,31 @@ public struct StartAgentView: View {
 
     private var canSubmit: Bool {
         !isSubmitting && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func errorCallout(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(palette.rose)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(palette.textPrimary)
+            Spacer()
+            Button {
+                errorMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(palette.textMuted)
+            }
+        }
+        .padding(12)
+        .background(palette.roseSoft)
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(palette.roseBorder, lineWidth: 1)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
     private var projectContextCard: some View {

@@ -76,6 +76,7 @@ struct DaemonProxyTests {
         .init(testDescription: "配對碼無效", stub: .response(statusCode: 401, body: Data(#"{"code":"unauthenticated","message":"invalid pairing code"}"#.utf8)), expected: .pairingCodeInvalid),
         .init(testDescription: "Token 失效", stub: .response(statusCode: 401, body: Data(#"{"code":"unauthenticated","message":"token expired"}"#.utf8)), expected: .unauthenticated("token expired")),
         .init(testDescription: "找不到資源", stub: .response(statusCode: 404, body: Data(#"{"code":"not_found","message":"no project"}"#.utf8)), expected: .notFound("no project")),
+        .init(testDescription: "無效參數（非配對端點）", stub: .response(statusCode: 400, body: Data(#"{"code":"invalid_argument","message":"invalid project id"}"#.utf8)), expected: .invalidArgument("invalid project id")),
         .init(testDescription: "無 Connect 錯誤本文的 403", stub: .response(statusCode: 403, body: Data()), expected: .permissionDenied("權限不足 (HTTP 403)")),
         .init(testDescription: "伺服器錯誤", stub: .response(statusCode: 500, body: Data()), expected: .serverError("HTTP 500")),
         .init(testDescription: "傳輸逾時", stub: .transportError(.timedOut), expected: .networkTimeout(URLError(.timedOut).localizedDescription)),
@@ -88,6 +89,44 @@ struct DaemonProxyTests {
 
         await #expect(throws: scenario.expected) {
             _ = try await fixture.proxy.listProjects(endpoint: fixture.endpoint, accessToken: "tok")
+        }
+    }
+
+    @Test("配對端點的 invalid_argument 仍對應為 invalidPairingPayload")
+    func mapsInvalidArgumentOnPairDeviceToInvalidPairingPayload() async throws {
+        let fixture = try makeFixture(
+            stub: jsonStub(400, #"{"code":"invalid_argument","message":"malformed code"}"#)
+        )
+
+        await #expect(throws: DomainError.invalidPairingPayload("malformed code")) {
+            _ = try await fixture.proxy.pairDevice(
+                endpoint: fixture.endpoint,
+                code: "123-456",
+                deviceName: "iPhone",
+                devicePlatform: "ios"
+            )
+        }
+    }
+
+    @Test("Unary 請求遇 URLError(.cancelled) 時應拋出 CancellationError 而非 tailscaleUnavailable")
+    func unaryCancelledPropagatesAsCancellationError() async throws {
+        let fixture = try makeFixture(stub: .transportError(.cancelled))
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await fixture.proxy.listProjects(endpoint: fixture.endpoint, accessToken: "tok")
+        }
+    }
+
+    @Test("串流遇 URLError(.cancelled) 時應拋出 CancellationError 而非 tailscaleUnavailable")
+    func streamCancelledPropagatesAsCancellationError() async throws {
+        let fixture = try makeFixture(stub: .transportError(.cancelled))
+
+        await #expect(throws: CancellationError.self) {
+            for try await _ in fixture.proxy.streamAgentOutput(
+                endpoint: fixture.endpoint,
+                accessToken: "tok",
+                agentId: "agent-1"
+            ) {}
         }
     }
 

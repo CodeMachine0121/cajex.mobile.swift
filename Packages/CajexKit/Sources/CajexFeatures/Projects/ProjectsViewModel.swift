@@ -50,6 +50,8 @@ public final class ProjectsViewModel {
             } else {
                 activeProjectId = loaded.first(where: \.isOpen)?.projectId ?? loaded.first?.projectId
             }
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
@@ -69,6 +71,8 @@ public final class ProjectsViewModel {
             replaceProject(updated)
             activeProjectId = updated.projectId
             feedbackMessage = "已開啟專案 \(updated.name)"
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
@@ -87,6 +91,8 @@ public final class ProjectsViewModel {
             let updated = try await workspaceUseCase.closeProject(projectId: projectId)
             replaceProject(updated)
             feedbackMessage = "已關閉專案 \(updated.name)"
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)

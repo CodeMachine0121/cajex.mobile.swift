@@ -18,12 +18,21 @@ public struct DaemonWorkspaceView: View {
     private let onReturnToHub: () -> Void
     private let palette = CajexPalette()
 
+    private struct AddConnectionPresentation: Identifiable {
+        let id = UUID()
+        let viewModel: AddConnectionViewModel
+    }
+
     @State private var selectedTab: WorkspaceTab = .agents
+    @State private var agentsPath = NavigationPath()
+    @State private var reviewPath = NavigationPath()
+    @State private var projectsPath = NavigationPath()
+    @State private var lastSyncedScopeKey: String?
     @State private var showingServerSwitcher = false
     @State private var showingProjectSwitcher = false
     @State private var showingCommandSheet = false
     @State private var showingStartAgentSheet = false
-    @State private var showingAddConnection = false
+    @State private var addConnectionSheet: AddConnectionPresentation?
     @State private var showingStopDaemonStepOne = false
     @State private var showingStopDaemonFinalAlert = false
 
@@ -59,7 +68,7 @@ public struct DaemonWorkspaceView: View {
             }
 
             TabView(selection: $selectedTab) {
-                NavigationStack {
+                NavigationStack(path: $agentsPath) {
                     AgentsListView(
                         viewModel: agentsViewModel,
                         connectionViewModel: connectionViewModel,
@@ -77,7 +86,7 @@ public struct DaemonWorkspaceView: View {
                 .badge(runningAgentsCount)
                 .tag(WorkspaceTab.agents)
 
-                NavigationStack {
+                NavigationStack(path: $reviewPath) {
                     ChangesSummaryView(
                         viewModel: changesViewModel,
                         connectionViewModel: connectionViewModel
@@ -94,7 +103,7 @@ public struct DaemonWorkspaceView: View {
                 .badge(changesViewModel.totalUnviewedCount)
                 .tag(WorkspaceTab.review)
 
-                NavigationStack {
+                NavigationStack(path: $projectsPath) {
                     ProjectsListView(
                         viewModel: projectsViewModel,
                         agentsViewModel: agentsViewModel,
@@ -117,11 +126,15 @@ public struct DaemonWorkspaceView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .task(id: connectionViewModel.reconnectEpoch) {
-            await syncWorkspace()
+            await syncWorkspace(force: false)
+        }
+        .onChange(of: connectionViewModel.activeConnection?.connectionId) { _, _ in
+            resetNavigationPaths()
         }
         .onChange(of: projectsViewModel.activeProject?.projectId) { _, _ in
+            resetNavigationPaths()
             Task {
-                await syncActiveProjectScopedViews()
+                await syncActiveProjectScopedViews(force: false)
             }
         }
         .sheet(isPresented: $showingServerSwitcher) {
@@ -131,9 +144,7 @@ public struct DaemonWorkspaceView: View {
                     showingServerSwitcher = false
                     Task {
                         let connected = await connectionViewModel.selectServer(connectionId: connectionId)
-                        if connected {
-                            await syncWorkspace()
-                        } else {
+                        if !connected {
                             onReturnToHub()
                         }
                     }
@@ -144,7 +155,7 @@ public struct DaemonWorkspaceView: View {
                 },
                 onAddNewServer: {
                     showingServerSwitcher = false
-                    showingAddConnection = true
+                    addConnectionSheet = AddConnectionPresentation(viewModel: addConnectionViewModelFactory())
                 },
                 onDismiss: {
                     showingServerSwitcher = false
@@ -180,14 +191,15 @@ public struct DaemonWorkspaceView: View {
                     if started != nil {
                         showingStartAgentSheet = false
                         selectedTab = .agents
+                        return nil
                     }
+                    return agentsViewModel.errorMessage ?? "無法啟動 Agent，請檢查 Daemon 狀態後再試。"
                 }
             }
         }
-        .sheet(isPresented: $showingAddConnection) {
-            AddConnectionView(viewModel: addConnectionViewModelFactory()) {
-                showingAddConnection = false
-                Task { await syncWorkspace() }
+        .sheet(item: $addConnectionSheet) { presentation in
+            AddConnectionView(viewModel: presentation.viewModel) {
+                addConnectionSheet = nil
             }
         }
         .confirmationDialog(
@@ -246,7 +258,7 @@ public struct DaemonWorkspaceView: View {
                 Spacer()
 
                 Button {
-                    Task { await syncWorkspace() }
+                    Task { await syncWorkspace(force: true) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.caption.weight(.bold))
@@ -373,15 +385,25 @@ public struct DaemonWorkspaceView: View {
         agentsViewModel.agents.filter { $0.status == .running || $0.status == .starting }.count
     }
 
-    private func syncWorkspace() async {
-        await projectsViewModel.reload()
-        await syncActiveProjectScopedViews()
+    private func resetNavigationPaths() {
+        agentsPath = NavigationPath()
+        reviewPath = NavigationPath()
+        projectsPath = NavigationPath()
     }
 
-    private func syncActiveProjectScopedViews() async {
+    private func syncWorkspace(force: Bool) async {
+        await projectsViewModel.reload()
+        await syncActiveProjectScopedViews(force: force)
+    }
+
+    private func syncActiveProjectScopedViews(force: Bool) async {
         let project = projectsViewModel.activeProject
-        await agentsViewModel.updateScope(projectId: project?.projectId ?? "")
-        await agentsViewModel.reload()
+        let scopeKey = "\(connectionViewModel.reconnectEpoch)-\(project?.projectId ?? "")"
+        if !force && lastSyncedScopeKey == scopeKey {
+            return
+        }
+        lastSyncedScopeKey = scopeKey
+        await agentsViewModel.syncScope(projectId: project?.projectId ?? "")
         await changesViewModel.setProject(project)
     }
 
@@ -412,7 +434,7 @@ public struct DaemonWorkspaceView: View {
         case .returnToHub:
             onReturnToHub()
         case .refreshAll:
-            Task { await syncWorkspace() }
+            Task { await syncWorkspace(force: true) }
         case .disconnect:
             Task {
                 await connectionViewModel.disconnect()

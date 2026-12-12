@@ -55,29 +55,55 @@ public final class FileDiffViewModel {
 
     public func loadCurrentDiff(includeLarge: Bool = false) async {
         guard let file = currentFile else { return }
+        let targetIndex = currentIndex
+        let targetPath = file.path
+
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if currentIndex == targetIndex && currentFile?.path == targetPath {
+                isLoading = false
+            }
+        }
 
         do {
             let loaded = try await workspaceUseCase.loadFileChange(
                 projectId: project.projectId,
                 worktreeId: worktree.worktreeId,
-                path: file.path,
+                path: targetPath,
                 includeLarge: includeLarge
             )
+            guard !Task.isCancelled,
+                  currentIndex == targetIndex,
+                  currentFile?.path == targetPath else {
+                return
+            }
             fileChange = loaded
-            files[currentIndex] = loaded.file
+            files[targetIndex] = loaded.file
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
+            guard !Task.isCancelled,
+                  currentIndex == targetIndex,
+                  currentFile?.path == targetPath else {
+                return
+            }
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
         } catch {
+            guard !Task.isCancelled,
+                  currentIndex == targetIndex,
+                  currentFile?.path == targetPath else {
+                return
+            }
             errorMessage = error.localizedDescription
         }
     }
 
     public func toggleViewed() async {
         guard let file = currentFile, !isTogglingViewed else { return }
+        let targetIndex = currentIndex
+        let targetPath = file.path
         isTogglingViewed = true
         errorMessage = nil
         defer { isTogglingViewed = false }
@@ -88,13 +114,13 @@ public final class FileDiffViewModel {
                 try await workspaceUseCase.markFileViewed(
                     projectId: project.projectId,
                     worktreeId: worktree.worktreeId,
-                    path: file.path
+                    path: targetPath
                 )
             } else {
                 try await workspaceUseCase.unmarkFileViewed(
                     projectId: project.projectId,
                     worktreeId: worktree.worktreeId,
-                    path: file.path
+                    path: targetPath
                 )
             }
             let updatedFile = ChangedFileSummaryDto(
@@ -108,15 +134,19 @@ public final class FileDiffViewModel {
                 isViewed: nextViewed,
                 changedSinceViewed: false
             )
-            files[currentIndex] = updatedFile
-            if let existing = fileChange {
+            if files.indices.contains(targetIndex) && files[targetIndex].path == targetPath {
+                files[targetIndex] = updatedFile
+            }
+            if currentIndex == targetIndex, currentFile?.path == targetPath, let existing = fileChange {
                 fileChange = FileChangeDto(
                     file: updatedFile,
                     sections: existing.sections,
                     linesWithheld: existing.linesWithheld
                 )
             }
-            onViewedChanged(file.path, nextViewed)
+            onViewedChanged(targetPath, nextViewed)
+        } catch is CancellationError {
+            return
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
@@ -125,17 +155,17 @@ public final class FileDiffViewModel {
         }
     }
 
-    public func goToPrevious() async {
+    public func goToPrevious() {
         guard canGoPrevious else { return }
         currentIndex -= 1
         fileChange = nil
-        await loadCurrentDiff()
+        errorMessage = nil
     }
 
-    public func goToNext() async {
+    public func goToNext() {
         guard canGoNext else { return }
         currentIndex += 1
         fileChange = nil
-        await loadCurrentDiff()
+        errorMessage = nil
     }
 }

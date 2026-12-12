@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ChangedFileSummaryDto: Equatable, Identifiable, Sendable {
+public struct ChangedFileSummaryDto: Equatable, Hashable, Identifiable, Sendable {
     public var id: String { path }
     public let path: String
     public let oldPath: String

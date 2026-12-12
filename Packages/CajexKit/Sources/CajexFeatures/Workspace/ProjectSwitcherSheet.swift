@@ -14,6 +14,10 @@ struct ProjectSwitcherSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    if let errorMessage = projectsViewModel.errorMessage ?? agentsViewModel.errorMessage {
+                        errorCallout(errorMessage)
+                    }
+
                     TextField("搜尋專案名稱或路徑...", text: $searchQuery)
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -103,6 +107,32 @@ struct ProjectSwitcherSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func errorCallout(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(palette.rose)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(palette.textPrimary)
+            Spacer()
+            Button {
+                projectsViewModel.clearFeedback()
+                agentsViewModel.clearFeedback()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(palette.textMuted)
+            }
+        }
+        .padding(12)
+        .background(palette.roseSoft)
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(palette.roseBorder, lineWidth: 1)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
     private var filteredProjects: [ProjectDto] {
