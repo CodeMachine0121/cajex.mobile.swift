@@ -73,7 +73,24 @@ public final class ConnectionViewModel {
         await refreshConnection(markReconnecting: false, reason: nil)
     }
 
-    /// Invoked whenever iOS returns from background to foreground or switches between Wi-Fi / 4G / 5G.
+    /// Invoked when the scene moves to the background, so the return can tell how long the app was away.
+    public func handleEnteredBackground() async {
+        await connectionUseCase.recordEnteredBackground()
+    }
+
+    /// Invoked when the scene becomes active again after being in the background. The UseCase rebuilds the embedded
+    /// Tailscale node if iOS may have reclaimed its sockets, then reconnects; an explicit user disconnect is kept.
+    public func handleReturnToForeground(detail: String) async {
+        await performRefreshConnection(
+            markReconnecting: !status.isDisconnected,
+            reason: detail,
+            respectManualDisconnect: true,
+            preserveErrorMessage: false,
+            isResumingAfterBackground: true
+        )
+    }
+
+    /// Invoked whenever the network path switches between Wi-Fi / 4G / 5G or comes back online.
     /// Respects an explicit user disconnect so the app does not reconnect behind the user's back.
     public func handleForegroundOrNetworkResume(detail: String) async {
         guard !status.isDisconnected else { return }
@@ -359,7 +376,8 @@ public final class ConnectionViewModel {
         markReconnecting: Bool,
         reason: String?,
         respectManualDisconnect: Bool,
-        preserveErrorMessage: Bool
+        preserveErrorMessage: Bool,
+        isResumingAfterBackground: Bool = false
     ) async {
         let epoch = beginConnectionOperation()
         let activeEndpoint = currentKnownEndpoint()
@@ -374,10 +392,12 @@ public final class ConnectionViewModel {
         let useCase = connectionUseCase
         let preferredEndpoint = lastEndpoint
         let task = Task<Void, Never> { [weak self] in
-            let nextStatus = await useCase.evaluateConnection(
-                preferredEndpointRaw: preferredEndpoint,
-                respectManualDisconnect: respectManualDisconnect
-            )
+            let nextStatus = isResumingAfterBackground
+                ? await useCase.resumeAfterBackground(preferredEndpointRaw: preferredEndpoint)
+                : await useCase.evaluateConnection(
+                    preferredEndpointRaw: preferredEndpoint,
+                    respectManualDisconnect: respectManualDisconnect
+                )
             guard let self, self.connectionOperationEpoch == epoch, !Task.isCancelled else { return }
             self.status = nextStatus
             await self.reloadConnections()

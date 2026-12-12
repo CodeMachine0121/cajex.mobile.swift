@@ -11,12 +11,13 @@ struct ConnectionUseCaseTests {
     private func makeUseCase(
         daemon: MockDaemonProxy,
         repository: MockCredentialRepository,
-        node: MockTailscaleNodeProxy = MockTailscaleNodeProxy()
+        node: MockTailscaleNodeProxy = MockTailscaleNodeProxy(),
+        clock: MockClockProxy = MockClockProxy(currentDate: fixtureNow)
     ) -> ConnectionUseCase {
         ConnectionUseCase(
             daemonProxy: daemon,
             credentialRepository: repository,
-            clockProxy: MockClockProxy(currentDate: fixtureNow),
+            clockProxy: clock,
             tailscaleNodeProxy: node
         )
     }
@@ -548,5 +549,131 @@ struct ConnectionUseCaseTests {
             _ = try await refreshTask.value
         }
         #expect(repository.savedHistory.isEmpty)
+    }
+
+    // MARK: - 前景恢復：重建內嵌 Tailscale 節點
+
+    struct ForegroundScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let secondsInBackground: TimeInterval
+        let expectedNodeCalls: [String]
+    }
+
+    @Test("回到前景時，依背景停留時長決定是否先重建節點，再重新連線", arguments: [
+        ForegroundScenario(testDescription: "螢幕關閉 5 分鐘：先重建節點再重連", secondsInBackground: 300, expectedNodeCalls: ["rebuild"]),
+        ForegroundScenario(testDescription: "剛好 10 秒：先重建節點再重連", secondsInBackground: 10, expectedNodeCalls: ["rebuild"]),
+        ForegroundScenario(testDescription: "快速切換 3 秒：沿用既有節點直接重連", secondsInBackground: 3, expectedNodeCalls: ["start"]),
+    ])
+    func foregroundResumeRebuildsNodeThenReconnects(scenario: ForegroundScenario) async {
+        let daemon = MockDaemonProxy()
+        let node = MockTailscaleNodeProxy()
+        let clock = MockClockProxy(currentDate: fixtureNow)
+        let useCase = makeUseCase(
+            daemon: daemon,
+            repository: MockCredentialRepository(stored: SavedConnections(credentials: [hostA])),
+            node: node,
+            clock: clock
+        )
+        _ = await useCase.evaluateConnection()
+
+        await useCase.recordEnteredBackground()
+        clock.set(now: fixtureNow.addingTimeInterval(scenario.secondsInBackground))
+        let status = await useCase.resumeAfterBackground()
+
+        #expect(status.isAuthenticated)
+        #expect(Array(node.callLog.dropFirst()) == scenario.expectedNodeCalls)
+        #expect(daemon.recorded.healthCallCount == 2)
+    }
+
+    @Test("使用者手動中斷時，回到前景不重建節點也不重連；之後手動重連才先重建節點")
+    func foregroundResumeKeepsManualDisconnect() async {
+        let daemon = MockDaemonProxy()
+        let node = MockTailscaleNodeProxy()
+        let clock = MockClockProxy(currentDate: fixtureNow)
+        let useCase = makeUseCase(
+            daemon: daemon,
+            repository: MockCredentialRepository(stored: SavedConnections(credentials: [hostA])),
+            node: node,
+            clock: clock
+        )
+        _ = await useCase.evaluateConnection()
+        _ = await useCase.disconnect()
+
+        await useCase.recordEnteredBackground()
+        clock.set(now: fixtureNow.addingTimeInterval(300))
+        let resumed = await useCase.resumeAfterBackground()
+
+        #expect(resumed == .disconnected(endpoint: "http://100.64.0.10:41643", host: "100.64.0.10"))
+        #expect(node.rebuildCallCount == 0)
+        #expect(daemon.recorded.healthCallCount == 1)
+
+        let reconnected = await useCase.reconnect()
+
+        #expect(reconnected.isAuthenticated)
+        #expect(node.callLog == ["start", "rebuild"])
+    }
+
+    struct HealthRetryScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let healthResults: [Result<DaemonHealthDto, DomainError>]
+        let expectedAuthenticated: Bool
+        let expectedHealthCalls: Int
+        let expectedRebuilds: Int
+    }
+
+    @Test("連線檢查打不到本機 tailnet 代理時，重建節點一次並重試一次", arguments: [
+        HealthRetryScenario(
+            testDescription: "重建後恢復：連線成功",
+            healthResults: [.failure(.tailnetProxyUnreachable("connection refused")), .success(DaemonHealthDto(serving: true, version: "1.2.0", processId: 42))],
+            expectedAuthenticated: true, expectedHealthCalls: 2, expectedRebuilds: 1
+        ),
+        HealthRetryScenario(
+            testDescription: "重建後仍失敗：只重試一次就回報無法連線",
+            healthResults: [.failure(.tailnetProxyUnreachable("connection refused"))],
+            expectedAuthenticated: false, expectedHealthCalls: 2, expectedRebuilds: 1
+        ),
+        HealthRetryScenario(
+            testDescription: "其他網路錯誤：不重建節點也不重試",
+            healthResults: [.failure(.tailscaleUnavailable("host unreachable"))],
+            expectedAuthenticated: false, expectedHealthCalls: 1, expectedRebuilds: 0
+        ),
+    ])
+    func healthCheckRebuildsNodeOnce(scenario: HealthRetryScenario) async {
+        let daemon = MockDaemonProxy { $0.healthResults = scenario.healthResults }
+        let node = MockTailscaleNodeProxy()
+        let useCase = makeUseCase(
+            daemon: daemon,
+            repository: MockCredentialRepository(stored: SavedConnections(credentials: [hostA])),
+            node: node
+        )
+
+        let status = await useCase.evaluateConnection()
+
+        #expect(status.isAuthenticated == scenario.expectedAuthenticated)
+        #expect(daemon.recorded.healthCallCount == scenario.expectedHealthCalls)
+        #expect(node.rebuildCallCount == scenario.expectedRebuilds)
+    }
+
+    @Test("回前景剛重建節點後連線檢查仍打不到代理時，只重試一次、不再重建第二次")
+    func foregroundRebuildCountsAsTheOnlyRebuild() async {
+        let daemon = MockDaemonProxy()
+        let node = MockTailscaleNodeProxy()
+        let clock = MockClockProxy(currentDate: fixtureNow)
+        let useCase = makeUseCase(
+            daemon: daemon,
+            repository: MockCredentialRepository(stored: SavedConnections(credentials: [hostA])),
+            node: node,
+            clock: clock
+        )
+        _ = await useCase.evaluateConnection()
+        await useCase.recordEnteredBackground()
+        clock.set(now: fixtureNow.addingTimeInterval(300))
+        daemon.setHealthResults([.failure(.tailnetProxyUnreachable("connection refused"))])
+
+        let status = await useCase.resumeAfterBackground()
+
+        #expect(!status.isAuthenticated)
+        #expect(node.rebuildCallCount == 1)
+        #expect(daemon.recorded.healthCallCount == 3)
     }
 }

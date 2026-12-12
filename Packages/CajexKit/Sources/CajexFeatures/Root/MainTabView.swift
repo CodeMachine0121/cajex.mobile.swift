@@ -82,12 +82,15 @@ public struct MainTabView: View {
             switch newPhase {
             case .background:
                 hasBeenInBackground = true
+                Task {
+                    await connectionViewModel.handleEnteredBackground()
+                }
             case .active:
                 if hasBeenInBackground {
                     hasBeenInBackground = false
                     Task {
-                        await connectionViewModel.handleForegroundOrNetworkResume(
-                            detail: "App 返回前景，正在重建串流與同步最新狀態..."
+                        await connectionViewModel.handleReturnToForeground(
+                            detail: "App 返回前景，正在重建 Tailscale 連線與串流..."
                         )
                     }
                 }

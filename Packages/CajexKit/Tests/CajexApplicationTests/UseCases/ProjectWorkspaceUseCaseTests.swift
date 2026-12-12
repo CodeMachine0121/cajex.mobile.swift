@@ -5,12 +5,16 @@ import CajexApplication
 
 @Suite("ProjectWorkspaceUseCase")
 struct ProjectWorkspaceUseCaseTests {
-    private func makeUseCase(daemon: MockDaemonProxy, repository: MockCredentialRepository) -> ProjectWorkspaceUseCase {
+    private func makeUseCase(
+        daemon: MockDaemonProxy,
+        repository: MockCredentialRepository,
+        node: MockTailscaleNodeProxy = MockTailscaleNodeProxy()
+    ) -> ProjectWorkspaceUseCase {
         let connection = ConnectionUseCase(
             daemonProxy: daemon,
             credentialRepository: repository,
             clockProxy: MockClockProxy(currentDate: fixtureNow),
-            tailscaleNodeProxy: MockTailscaleNodeProxy()
+            tailscaleNodeProxy: node
         )
         return ProjectWorkspaceUseCase(connectionUseCase: connection, daemonProxy: daemon)
     }
@@ -88,5 +92,69 @@ struct ProjectWorkspaceUseCaseTests {
         #expect(daemon.recorded.fileChangeIncludeLargeFlags == [true])
         #expect(daemon.recorded.markedViewedPaths == ["App.swift"])
         #expect(daemon.recorded.unmarkedViewedPaths == ["App.swift"])
+    }
+
+    // MARK: - 本機 tailnet 代理失效時的安全網
+
+    struct ProxyRetryScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let listProjectsResults: [Result<[ProjectDto], DomainError>]
+        let expectedProjects: [ProjectDto]?
+        let expectedCalls: Int
+    }
+
+    private static let project = ProjectDto(projectId: "p1", name: "Cajex", rootPath: "/repo", isOpen: true, currentBranch: "main")
+
+    @Test("冪等的專案查詢打不到本機 tailnet 代理時，重建節點一次並只重試一次", arguments: [
+        ProxyRetryScenario(
+            testDescription: "重建後成功：回傳最新專案清單",
+            listProjectsResults: [.failure(.tailnetProxyUnreachable("connection refused")), .success([project])],
+            expectedProjects: [project],
+            expectedCalls: 2
+        ),
+        ProxyRetryScenario(
+            testDescription: "重建後仍失敗：不再重試，回報代理失效",
+            listProjectsResults: [.failure(.tailnetProxyUnreachable("timed out"))],
+            expectedProjects: nil,
+            expectedCalls: 2
+        ),
+    ])
+    func idempotentQueryRetriesOnceAfterNodeRebuild(scenario: ProxyRetryScenario) async {
+        let daemon = MockDaemonProxy { $0.listProjectsResults = scenario.listProjectsResults }
+        let node = MockTailscaleNodeProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCase(daemon: daemon, repository: repository, node: node)
+
+        let result: Result<[ProjectDto], DomainError>
+        do {
+            result = .success(try await useCase.listProjects())
+        } catch let domainError as DomainError {
+            result = .failure(domainError)
+        } catch {
+            Issue.record("非預期錯誤：\(error)")
+            return
+        }
+
+        if let expected = scenario.expectedProjects {
+            #expect(result == .success(expected))
+        } else {
+            #expect(result == .failure(.tailnetProxyUnreachable("timed out")))
+        }
+        #expect(daemon.recorded.listProjectsAccessTokens.count == scenario.expectedCalls)
+        #expect(node.rebuildCallCount == 1)
+    }
+
+    @Test("停止 Daemon 打不到本機 tailnet 代理時，不重建節點也不自動重送（非冪等）")
+    func stopDaemonIsNotRetriedAfterProxyFailure() async {
+        let daemon = MockDaemonProxy { $0.stopDaemonResult = .failure(.tailnetProxyUnreachable("connection refused")) }
+        let node = MockTailscaleNodeProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCase(daemon: daemon, repository: repository, node: node)
+
+        await #expect(throws: DomainError.tailnetProxyUnreachable("connection refused")) {
+            _ = try await useCase.stopDaemon()
+        }
+        #expect(daemon.recorded.stopDaemonAccessTokens.count == 1)
+        #expect(node.rebuildCallCount == 0)
     }
 }

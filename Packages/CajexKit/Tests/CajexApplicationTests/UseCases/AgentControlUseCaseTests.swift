@@ -7,13 +7,14 @@ import CajexApplication
 struct AgentControlUseCaseTests {
     private func makeUseCases(
         daemon: MockDaemonProxy,
-        repository: MockCredentialRepository
+        repository: MockCredentialRepository,
+        node: MockTailscaleNodeProxy = MockTailscaleNodeProxy()
     ) -> AgentControlUseCase {
         let connection = ConnectionUseCase(
             daemonProxy: daemon,
             credentialRepository: repository,
             clockProxy: MockClockProxy(currentDate: fixtureNow),
-            tailscaleNodeProxy: MockTailscaleNodeProxy()
+            tailscaleNodeProxy: node
         )
         return AgentControlUseCase(connectionUseCase: connection, daemonProxy: daemon)
     }
@@ -139,5 +140,45 @@ struct AgentControlUseCaseTests {
                 permissionLevel: ""
             )
         ])
+    }
+
+    // MARK: - 本機 tailnet 代理失效時，非冪等指令不重送
+
+    enum NonIdempotentCommand: String, Sendable, CaseIterable, CustomTestStringConvertible {
+        case sendInput
+        case startAgent
+
+        var testDescription: String {
+            switch self {
+            case .sendInput: return "送出輸入"
+            case .startAgent: return "啟動 Agent"
+            }
+        }
+    }
+
+    @Test("非冪等指令打不到本機 tailnet 代理時，不重建節點也不自動重送", arguments: NonIdempotentCommand.allCases)
+    func nonIdempotentCommandIsNotRetriedAfterProxyFailure(command: NonIdempotentCommand) async {
+        let failure = DomainError.tailnetProxyUnreachable("connection refused")
+        let daemon = MockDaemonProxy {
+            $0.sendInputResult = .failure(failure)
+            $0.startAgentResult = .failure(failure)
+        }
+        let node = MockTailscaleNodeProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository, node: node)
+
+        await #expect(throws: failure) {
+            switch command {
+            case .sendInput:
+                try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", bytes: Data("y".utf8)))
+            case .startAgent:
+                _ = try await useCase.startAgent(
+                    input: StartAgentInputDto(projectId: "p1", name: "a1", workingDirectory: "/repo", program: "codex", permissionLevel: "")
+                )
+            }
+        }
+        let recorded = daemon.recorded
+        #expect(recorded.sendInputCallCount + recorded.startedAgentInputs.count == 1)
+        #expect(node.rebuildCallCount == 0)
     }
 }

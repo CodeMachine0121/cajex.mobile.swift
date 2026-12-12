@@ -12,6 +12,13 @@ public actor ConnectionUseCase {
     private var isManuallyDisconnected = false
     private var sessionGeneration: UInt64 = 0
     private var lastKnownStatus: ConnectionStatusVo = .unpaired(endpoint: "", notice: nil)
+    private var backgroundResume: BackgroundResumeDomain?
+    /// Set when the node's sockets are presumed dead; consumed by the next connection evaluation that reaches the node,
+    /// so a resume skipped because of a manual disconnect still rebuilds the node when the user reconnects.
+    private var isNodeRebuildPending = false
+    /// Bumped on every node rebuild requested here, so concurrent requests failing on the same dead node trigger
+    /// one rebuild instead of each tearing down the node the others are already retrying on.
+    private var nodeGeneration: UInt64 = 0
 
     public init(
         daemonProxy: any IDaemonProxy,
@@ -28,6 +35,24 @@ public actor ConnectionUseCase {
     /// Lists every saved host connection (without exposing secrets to views).
     public func savedConnections() throws -> SavedConnectionsDto {
         try credentialRepository.load().toDomain().toDto()
+    }
+
+    /// Records that the app left the foreground; the matching `resumeAfterBackground` decides what to repair.
+    public func recordEnteredBackground() {
+        backgroundResume = BackgroundResumeDomain(enteredBackgroundAt: clockProxy.now())
+    }
+
+    /// Recovery flow for a return to the foreground: rebuilds the embedded node when the app stayed in the background
+    /// long enough for iOS to reclaim its sockets, then re-evaluates the connection from a fresh server snapshot.
+    /// An explicit user disconnect is respected: nothing reconnects, and the rebuild waits for the next reconnect.
+    public func resumeAfterBackground(preferredEndpointRaw: String? = nil) async -> ConnectionStatusVo {
+        // Without a recorded background entry the stay length is unknown, so the node is rebuilt to be safe.
+        let requiresNodeRebuild = backgroundResume?.requiresNodeRebuild(resumedAt: clockProxy.now()) ?? true
+        backgroundResume = nil
+        if requiresNodeRebuild {
+            isNodeRebuildPending = true
+        }
+        return await evaluateConnection(preferredEndpointRaw: preferredEndpointRaw, respectManualDisconnect: true)
     }
 
     /// Evaluates the active Daemon Server connection status.
@@ -72,7 +97,15 @@ public actor ConnectionUseCase {
         }
 
         isManuallyDisconnected = false
-        let nodeStatus = await tailscaleNodeProxy.start()
+        let nodeGenerationBeforeEvaluation = nodeGeneration
+        let nodeStatus: TailscaleNodeStatusVo
+        if isNodeRebuildPending {
+            isNodeRebuildPending = false
+            nodeGeneration &+= 1
+            nodeStatus = await tailscaleNodeProxy.rebuild()
+        } else {
+            nodeStatus = await tailscaleNodeProxy.start()
+        }
         guard !isSuperseded(generation: generation, respectManualDisconnect: respectManualDisconnect) else {
             return currentSupersededStatus()
         }
@@ -127,7 +160,10 @@ public actor ConnectionUseCase {
 
         let health: DaemonHealthDto
         do {
-            health = try await daemonProxy.checkHealth(endpoint: endpoint)
+            // A node rebuilt just above counts as this evaluation's one rebuild: the health check is then only retried.
+            health = try await retryingOnceAfterNodeRebuild(sinceNodeGeneration: nodeGenerationBeforeEvaluation) {
+                try await daemonProxy.checkHealth(endpoint: endpoint)
+            }
         } catch is CancellationError {
             return currentSupersededStatus()
         } catch let domainError as DomainError {
@@ -342,7 +378,8 @@ public actor ConnectionUseCase {
     }
 
     /// Executes a remote RPC using the active connection's Device Token.
-    /// For idempotent reads (`isIdempotent: true`), an expired token triggers a single refresh-and-retry.
+    /// For idempotent reads (`isIdempotent: true`), an expired token triggers a single refresh-and-retry, and a dead
+    /// local tailnet proxy triggers a single node rebuild-and-retry.
     /// For non-idempotent mutations (`isIdempotent: false`), it NEVER auto-retries after sending the request.
     /// If the Daemon reports `.unauthenticated` (e.g. device revoked), that connection's credential is wiped immediately.
     public func executeAuthorized<T: Sendable>(
@@ -351,6 +388,11 @@ public actor ConnectionUseCase {
     ) async throws -> T {
         let (endpoint, credential) = try await loadActiveEndpointAndCredential()
         do {
+            if isIdempotent {
+                return try await retryingOnceAfterNodeRebuild(sinceNodeGeneration: nodeGeneration) {
+                    try await operation(endpoint, credential.accessToken)
+                }
+            }
             return try await operation(endpoint, credential.accessToken)
         } catch DomainError.unauthenticated(let detail) {
             if isIdempotent {
@@ -442,6 +484,24 @@ public actor ConnectionUseCase {
         }
         try credentialRepository.save(saved.upserting(updated, activate: false).toEntity())
         return updated
+    }
+
+    /// Runs an idempotent request; if it could not get through the node's local tailnet proxy, rebuilds the node once
+    /// (unless the node was already rebuilt after `sinceNodeGeneration`, e.g. by a concurrent request) and runs it once
+    /// more. Never use it for non-idempotent commands: the first attempt may already have reached the Daemon.
+    private func retryingOnceAfterNodeRebuild<T: Sendable>(
+        sinceNodeGeneration: UInt64,
+        _ idempotentOperation: () async throws -> T
+    ) async throws -> T {
+        do {
+            return try await idempotentOperation()
+        } catch DomainError.tailnetProxyUnreachable {
+            if sinceNodeGeneration == nodeGeneration {
+                nodeGeneration &+= 1
+                _ = await tailscaleNodeProxy.rebuild()
+            }
+            return try await idempotentOperation()
+        }
     }
 
     private func removeCredential(connectionId: String) throws {

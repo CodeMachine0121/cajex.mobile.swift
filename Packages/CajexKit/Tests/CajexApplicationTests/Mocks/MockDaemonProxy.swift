@@ -6,6 +6,8 @@ import CajexDomain
 final class MockDaemonProxy: IDaemonProxy, Sendable {
     struct State: Sendable {
         var healthResult: Result<DaemonHealthDto, DomainError> = .success(DaemonHealthDto(serving: true, version: "1.2.0", processId: 42))
+        /// When set, replayed one per call (the last one repeats) instead of `healthResult`.
+        var healthResults: [Result<DaemonHealthDto, DomainError>] = []
         var pairResult: Result<IssuedSessionDto, DomainError> = .failure(.pairingCodeInvalid)
         var refreshResult: Result<IssuedSessionDto, DomainError> = .failure(.unauthenticated("not configured"))
         var remoteStatusResult: Result<RemoteStatusDto, DomainError> = .success(
@@ -74,6 +76,11 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
 
     var recorded: State { state.withLock { $0 } }
 
+    /// Replaces the replayed health results mid-test (e.g. once the app returns from the background).
+    func setHealthResults(_ results: [Result<DaemonHealthDto, DomainError>]) {
+        state.withLock { $0.healthResults = results }
+    }
+
     func checkHealth(endpoint: DaemonEndpointVo) async throws -> DaemonHealthDto {
         let hook = state.withLock {
             $0.healthCallCount += 1
@@ -83,7 +90,10 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
         if let hook {
             await hook(endpoint)
         }
-        return try state.withLock { try $0.healthResult.get() }
+        return try state.withLock {
+            guard !$0.healthResults.isEmpty else { return try $0.healthResult.get() }
+            return try $0.healthResults[min($0.healthCallCount, $0.healthResults.count) - 1].get()
+        }
     }
 
     func pairDevice(endpoint: DaemonEndpointVo, code: String, deviceName: String, devicePlatform: String) async throws -> IssuedSessionDto {
