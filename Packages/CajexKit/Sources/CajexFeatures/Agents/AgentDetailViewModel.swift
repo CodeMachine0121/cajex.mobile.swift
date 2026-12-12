@@ -9,7 +9,10 @@ import CajexApplication
 @Observable
 public final class AgentDetailViewModel {
     public private(set) var agent: AgentDto
-    public private(set) var outputText: String = ""
+    /// Rendered output lines, published at most once per `outputFlushInterval` while streaming.
+    public private(set) var outputLines: [TerminalLineVo] = []
+    /// Bumped on every publish so the view can follow the latest line without diffing `outputLines`.
+    public private(set) var outputRevision: Int = 0
     public private(set) var isStreaming: Bool = false
     public private(set) var isSendingInput: Bool = false
     public private(set) var statusBanner: String?
@@ -19,8 +22,11 @@ public final class AgentDetailViewModel {
 
     private let agentUseCase: AgentControlUseCase
     private let connectionViewModel: ConnectionViewModel
-    private var sessionDomain = AgentSessionDomain()
-    private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private var sessionDomain = AgentSessionDomain()
+    @ObservationIgnored private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private var outputFlushTask: Task<Void, Never>?
+    /// Chunks arrive far faster than the screen can usefully redraw; coalesce them into ~12 updates per second.
+    private let outputFlushInterval: Duration = .milliseconds(80)
 
     public init(agent: AgentDto, agentUseCase: AgentControlUseCase, connectionViewModel: ConnectionViewModel) {
         self.agent = agent
@@ -53,7 +59,7 @@ public final class AgentDetailViewModel {
         }
 
         sessionDomain.resetForReconnect()
-        outputText = ""
+        publishOutput()
         isStreaming = true
         statusBanner = "串流連線中"
 
@@ -71,9 +77,17 @@ public final class AgentDetailViewModel {
                     if Task.isCancelled { break }
                     guard let self else { break }
                     self.sessionDomain.append(chunk: chunk)
-                    self.outputText = self.sessionDomain.outputText
+                    if self.outputFlushTask == nil {
+                        let interval = self.outputFlushInterval
+                        self.outputFlushTask = Task { [weak self] in
+                            try? await Task.sleep(for: interval) // Cancellation just means "flush now or never"; both are fine.
+                            guard !Task.isCancelled, let self else { return }
+                            self.publishOutput()
+                        }
+                    }
                 }
                 if let self {
+                    self.publishOutput()
                     self.isStreaming = false
                 } else {
                     return
@@ -88,12 +102,14 @@ public final class AgentDetailViewModel {
                 self?.statusBanner = nil
             } catch let domainError as DomainError {
                 guard let self else { return }
+                self.publishOutput()
                 self.isStreaming = false
                 self.statusBanner = nil
                 self.errorMessage = domainError.userMessage
                 await self.connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
             } catch {
                 guard let self else { return }
+                self.publishOutput()
                 self.isStreaming = false
                 self.statusBanner = nil
                 self.errorMessage = error.localizedDescription
@@ -104,7 +120,17 @@ public final class AgentDetailViewModel {
     public func stopStreaming() {
         streamTask?.cancel()
         streamTask = nil
+        if outputFlushTask != nil {
+            publishOutput()
+        }
         isStreaming = false
+    }
+
+    private func publishOutput() {
+        outputFlushTask?.cancel()
+        outputFlushTask = nil
+        outputLines = sessionDomain.lines
+        outputRevision += 1
     }
 
     public func sendTextInput(overrideText: String? = nil, appendNewline: Bool = true) async {

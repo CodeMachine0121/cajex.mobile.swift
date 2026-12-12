@@ -15,6 +15,7 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
         var requestedFileChangePaths: [String] = []
         var startedAgentInputs: [StartAgentInputDto] = []
         var startAgentResult: Result<AgentDto, DomainError>?
+        var streamedOutputChunks: [String] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -118,7 +119,13 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
     func sendAgentInput(endpoint: DaemonEndpointVo, accessToken: String, input: SendAgentInputDto) async throws {}
 
     func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { $0.finish() }
+        let chunks = state.withLock { $0.streamedOutputChunks }
+        return AsyncThrowingStream { continuation in
+            for chunk in chunks {
+                continuation.yield(chunk)
+            }
+            continuation.finish()
+        }
     }
 
     func freezeProjects(endpoint: DaemonEndpointVo, accessToken: String, projectId: String?, freezeAll: Bool) async throws -> ProjectFreezeResultDto {

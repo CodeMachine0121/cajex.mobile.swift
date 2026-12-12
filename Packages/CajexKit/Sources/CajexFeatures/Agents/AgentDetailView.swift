@@ -40,21 +40,7 @@ public struct AgentDetailView: View {
                     .background(palette.roseSoft)
             }
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    Text(viewModel.outputText.isEmpty ? "（尚無輸出，等待 Agent 回應...）" : viewModel.outputText)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(viewModel.outputText.isEmpty ? palette.textMuted : palette.textPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .textSelection(.enabled)
-                        .id("output-bottom")
-                }
-                .background(palette.terminal)
-                .onChange(of: viewModel.outputText.count) { _, _ in
-                    proxy.scrollTo("output-bottom", anchor: .bottom)
-                }
-            }
+            AgentTerminalOutputView(viewModel: viewModel, palette: palette)
 
             if viewModel.agent.status.isLive {
                 composerDock
@@ -293,5 +279,142 @@ public struct AgentDetailView: View {
                 .clipShape(Capsule())
         }
         .disabled(viewModel.isSendingInput)
+    }
+}
+
+/// Terminal output pane: one lazily rendered row per line inside a single two-axis scroll view, so long lines
+/// scroll horizontally together. Follows the latest output only while the user is at the bottom.
+/// Kept as its own view so each output flush re-renders only this pane, not the header or composer.
+private struct AgentTerminalOutputView: View {
+    let viewModel: AgentDetailViewModel
+    let palette: CajexPalette
+
+    @State private var fontSize: CGFloat = 13
+    @State private var wrapsLines = false
+    @State private var isFollowingLatest = true
+    @State private var lastScrollOffset: CGFloat = 0
+    @State private var viewportSize: CGSize = .zero
+
+    private let bottomAnchorId = "terminal-output-bottom"
+    private let fontSizeRange: ClosedRange<CGFloat> = 10...22
+    /// Distance from the bottom (pt) that still counts as "at the latest output".
+    private let followThreshold: CGFloat = 32
+
+    var body: some View {
+        VStack(spacing: 0) {
+            outputToolbar
+            ScrollViewReader { proxy in
+                ScrollView(wrapsLines ? .vertical : [.vertical, .horizontal]) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if viewModel.outputLines.isEmpty {
+                            Text("（尚無輸出，等待 Agent 回應...）")
+                                .font(.system(size: fontSize, design: .monospaced))
+                                .foregroundStyle(palette.textMuted)
+                        }
+                        ForEach(viewModel.outputLines) { line in
+                            Text(verbatim: line.text.isEmpty ? " " : line.text)
+                                .font(.system(size: fontSize, design: .monospaced))
+                                .foregroundStyle(palette.textPrimary)
+                                .lineLimit(wrapsLines ? nil : 1)
+                                .fixedSize(horizontal: !wrapsLines, vertical: true)
+                                .frame(maxWidth: wrapsLines ? .infinity : nil, alignment: .leading)
+                        }
+                        Color.clear
+                            .frame(width: 1, height: 1)
+                            .id(bottomAnchorId)
+                    }
+                    .padding(12)
+                    .frame(minWidth: viewportSize.width, alignment: .leading)
+                    .textSelection(.enabled)
+                    .onGeometryChange(for: CGRect.self) { geometry in
+                        geometry.frame(in: .scrollView)
+                    } action: { contentFrame in
+                        let offset = -contentFrame.minY
+                        if offset < lastScrollOffset - 2 {
+                            // The user dragged upward: stop following so new output does not yank them back down.
+                            isFollowingLatest = false
+                        }
+                        if contentFrame.maxY - viewportSize.height <= followThreshold {
+                            isFollowingLatest = true
+                        }
+                        lastScrollOffset = offset
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .background(palette.terminal)
+                .onGeometryChange(for: CGSize.self) { geometry in
+                    geometry.size
+                } action: { size in
+                    viewportSize = size
+                    if isFollowingLatest {
+                        proxy.scrollTo(bottomAnchorId, anchor: .bottomLeading)
+                    }
+                }
+                .onChange(of: viewModel.outputRevision) { _, _ in
+                    if isFollowingLatest {
+                        proxy.scrollTo(bottomAnchorId, anchor: .bottomLeading)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !isFollowingLatest && !viewModel.outputLines.isEmpty {
+                        Button {
+                            isFollowingLatest = true
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo(bottomAnchorId, anchor: .bottomLeading)
+                            }
+                        } label: {
+                            Label("最新輸出", systemImage: "arrow.down.to.line")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.onAmber)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(palette.amber)
+                                .clipShape(Capsule())
+                        }
+                        .padding(12)
+                        .accessibilityLabel("跳到最新輸出")
+                    }
+                }
+            }
+        }
+    }
+
+    private var outputToolbar: some View {
+        HStack(spacing: 14) {
+            Text("\(viewModel.outputLines.count) 行")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(palette.textMuted)
+            Spacer()
+            Button {
+                wrapsLines.toggle()
+            } label: {
+                Image(systemName: wrapsLines ? "text.alignleft" : "arrow.left.and.right.text.vertical")
+                    .foregroundStyle(wrapsLines ? palette.amber : palette.textSecondary)
+            }
+            .accessibilityLabel(wrapsLines ? "改為水平捲動長行" : "改為自動換行")
+            Button {
+                fontSize = max(fontSizeRange.lowerBound, fontSize - 1)
+            } label: {
+                Image(systemName: "textformat.size.smaller")
+                    .foregroundStyle(palette.textSecondary)
+            }
+            .disabled(fontSize <= fontSizeRange.lowerBound)
+            .accessibilityLabel("縮小字體")
+            Button {
+                fontSize = min(fontSizeRange.upperBound, fontSize + 1)
+            } label: {
+                Image(systemName: "textformat.size.larger")
+                    .foregroundStyle(palette.textSecondary)
+            }
+            .disabled(fontSize >= fontSizeRange.upperBound)
+            .accessibilityLabel("放大字體")
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(palette.terminal)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.borderHairline).frame(height: 1)
+        }
     }
 }
