@@ -16,6 +16,17 @@ public struct ConnectEnvelopeCodec: Sendable {
         return framed
     }
 
+    /// Bytes `buffer` must hold before its first frame is complete (5 while the header itself is incomplete).
+    /// Lets a byte-by-byte reader skip draining until a whole frame has arrived.
+    public func requiredByteCount(for buffer: Data) -> Int {
+        guard buffer.count >= 5 else { return 5 }
+        let b0 = Int(buffer[buffer.startIndex + 1]) << 24
+        let b1 = Int(buffer[buffer.startIndex + 2]) << 16
+        let b2 = Int(buffer[buffer.startIndex + 3]) << 8
+        let b3 = Int(buffer[buffer.startIndex + 4])
+        return 5 + (b0 | b1 | b2 | b3)
+    }
+
     /// Consumes as many complete frames as are currently available in `buffer`, mutating `buffer` to keep only trailing partial bytes.
     public func drainFrames(from buffer: inout Data) -> [(flags: UInt8, payload: Data)] {
         var frames: [(flags: UInt8, payload: Data)] = []

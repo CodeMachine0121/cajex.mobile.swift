@@ -340,12 +340,17 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                     }
 
                     var buffer = Data()
+                    var requiredByteCount = 5
+                    // PTY bytes split across frames (half a UTF-8 character, half an escape sequence) wait here.
+                    var carriedTerminalBytes = Data()
                     let decoder = JSONDecoder()
 
                     for try await byte in bytes {
-                        try Task.checkCancellation()
                         buffer.append(byte)
+                        guard buffer.count >= requiredByteCount else { continue }
+                        try Task.checkCancellation()
                         let frames = codec.drainFrames(from: &buffer)
+                        requiredByteCount = codec.requiredByteCount(for: buffer)
                         for frame in frames {
                             if (frame.flags & codec.endStreamFlag) != 0 {
                                 // A malformed end-of-stream trailer carries no usable error; treat it as a normal end.
@@ -367,10 +372,11 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                                let base64 = chunk.data,
                                let rawData = Data(base64Encoded: base64)
                             {
-                                let decoded = String(decoding: rawData, as: UTF8.self)
-                                let clean = sanitizer.sanitize(decoded)
-                                if !clean.isEmpty {
-                                    continuation.yield(clean)
+                                carriedTerminalBytes.append(rawData)
+                                let sanitized = sanitizer.sanitizeStream(carriedTerminalBytes)
+                                carriedTerminalBytes = sanitized.unconsumedBytes
+                                if !sanitized.text.isEmpty {
+                                    continuation.yield(sanitized.text)
                                 }
                             }
                         }

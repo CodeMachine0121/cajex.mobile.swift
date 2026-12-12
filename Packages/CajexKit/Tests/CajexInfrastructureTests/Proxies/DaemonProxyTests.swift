@@ -163,6 +163,28 @@ struct DaemonProxyTests {
         #expect(MockURLProtocol.recordedRequests(host: fixture.host).first?.path == "/cajex.agent.v1.AgentService/StreamOutput")
     }
 
+    @Test("串流輸出：UTF-8 字元與控制碼被切在兩個封包之間時，仍還原為正確文字")
+    func streamsOutputSplitAcrossFrames() async throws {
+        let codec = ConnectEnvelopeCodec()
+        let raw = Data("完成\u{1B}[32m ✅\u{1B}[0m".utf8)
+        let firstPart = raw.prefix(4).base64EncodedString()
+        let secondPart = raw.dropFirst(4).prefix(5).base64EncodedString()
+        let thirdPart = raw.dropFirst(9).base64EncodedString()
+        let body = codec.encodeFrame(payload: Data(#"{"data":"\#(firstPart)"}"#.utf8))
+            + codec.encodeFrame(payload: Data(#"{"data":"\#(secondPart)"}"#.utf8))
+            + codec.encodeFrame(payload: Data(#"{"data":"\#(thirdPart)"}"#.utf8))
+            + codec.encodeFrame(payload: Data("{}".utf8), flags: codec.endStreamFlag)
+        let fixture = try makeFixture(stub: .response(statusCode: 200, body: body))
+
+        var chunks: [String] = []
+        for try await chunk in fixture.proxy.streamAgentOutput(endpoint: fixture.endpoint, accessToken: "tok", agentId: "agent-1") {
+            chunks.append(chunk)
+        }
+
+        #expect(chunks.joined() == "完成 ✅")
+        #expect(!chunks.joined().contains("\u{FFFD}"))
+    }
+
     @Test("OpenProject 與 CloseProject：正確對應 Connect-RPC 路徑與專案 DTO")
     func openAndCloseProject() async throws {
         let openFixture = try makeFixture(

@@ -22,4 +22,15 @@ struct ConnectEnvelopeCodecTests {
         #expect(secondDrain.first?.payload == Data("two".utf8))
         #expect(buffer.isEmpty)
     }
+
+    @Test("尚未收齊封包時，回報完成第一個封包所需的位元組數")
+    func requiredByteCountTracksPendingFrame() {
+        let codec = ConnectEnvelopeCodec()
+        let frame = codec.encodeFrame(payload: Data("hello".utf8))
+
+        #expect(codec.requiredByteCount(for: Data()) == 5)
+        #expect(codec.requiredByteCount(for: frame.prefix(3)) == 5)
+        #expect(codec.requiredByteCount(for: frame.prefix(6)) == 10)
+        #expect(codec.requiredByteCount(for: frame) == 10)
+    }
 }
