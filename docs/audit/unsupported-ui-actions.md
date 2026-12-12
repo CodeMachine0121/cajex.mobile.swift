@@ -13,6 +13,27 @@ Verdicts:
 - **OK**: backed by a real daemon RPC (or is purely local UI) and does what the label says.
 - **DECISION**: backed, but whether the product should offer it is a product call; left unchanged (see below).
 
+## Summary
+
+| Verdict | Inventory rows |
+| :--- | :--- |
+| OK | 67 |
+| UNBACKED | 2 (the Agent detail input field / send button, and its quick keys, only while the agent is `queued`) |
+| OUT OF SCOPE | 0 (merge / remove worktree were already removed on `main`) |
+| DECISION | 3 (Viewed toggle in the file list, Viewed toggle in the diff toolbar, the five Agent quick keys) |
+
+A row can group closely related controls (for example the 2-step confirmation buttons, or the fields of one form).
+The Agent detail input and quick keys appear twice: UNBACKED while the agent is queued, and OK or DECISION in
+every other state.
+
+Fixed: the Agent detail screen no longer shows the input field, send button and quick keys for a queued agent.
+`AgentStatusVo.acceptsInput` is true for `starting`, `running` and `frozen`. No use case, proxy method or wire type
+became dead, because `SendInput` is still used for the other states.
+
+Verification: `swift test` in `Packages/CajexKit` passed (111 tests in 22 suites). `xcodebuild -scheme CajexMobile
+-destination 'generic/platform=iOS Simulator' build` succeeded. The queued-state UI was not exercised on a simulator
+or a live daemon.
+
 ## Daemon RPCs the app calls
 
 All 22 procedures in `DaemonProxy` exist in `proto/cajex/*/v1/*.proto`, have a Connect handler in
@@ -41,7 +62,7 @@ controls and their proxy plumbing were already removed on `main` before this aud
 
 ## Control inventory
 
-Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers are from the audited revision.
+Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers are from the audited revision (`3a2f191`); after the fix, `AgentDetailView.swift` lines from `:46` on move down by 11.
 
 ### Server Hub — `Connection/ConnectionsHomeView.swift`, `Connection/ConnectionRowView.swift`
 
@@ -140,8 +161,8 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 | :--- | :--- | :--- | :--- | :--- |
 | Toolbar ↻ | `AgentDetailView.swift:77` | OK | `GetAgent` + new `StreamOutput` | — |
 | Toolbar "停止" + confirm | `AgentDetailView.swift:86`, `:105` | OK | `StopAgent` | — |
-| Input field submit / send ↑ — **while the agent is `queued`** | `AgentDetailView.swift:224`, `:230` (dock gated by `isLive` at `:45`) | UNBACKED (in that state) | `isLive` includes `queued`, but a queued agent has no process: `SendInput` always returns `ErrAgentNotRunning` (`internal/agent/terminal_usecase.go:6-13`; queued agents are never in `running`) | Pending |
-| Quick keys — **while the agent is `queued`** | `AgentDetailView.swift:154-197` | UNBACKED (in that state) | Same: every keystroke is rejected | Pending |
+| Input field submit / send ↑ — **while the agent is `queued`** | `AgentDetailView.swift:224`, `:230` (dock gated by `isLive` at `:45`) | UNBACKED (in that state) | `isLive` includes `queued`, but a queued agent has no process: `SendInput` always returns `ErrAgentNotRunning` (`internal/agent/terminal_usecase.go:6-13`; queued agents are never in `running`) | Dock hidden for queued agents (`AgentStatusVo.acceptsInput`); shows "Agent 排隊中 · 啟動後即可輸入". Stop stays in the toolbar |
+| Quick keys — **while the agent is `queued`** | `AgentDetailView.swift:154-197` | UNBACKED (in that state) | Same: every keystroke is rejected | Hidden with the dock (labels and behavior unchanged for other states) |
 | Input field submit / send ↑ (starting, running, frozen) | `AgentDetailView.swift:224`, `:230` | OK | `AgentService/SendInput` writes to the agent PTY | — |
 | Quick keys "✓ Approve (y)", "✕ Reject (n)", "Enter ↵", "Ctrl+C", "⏹ Stop" | `AgentDetailView.swift:154`, `:163`, `:172`, `:181`, `:190` | DECISION | See "Needs product decision" | Not changed |
 | Output toolbar: wrap, A−, A+; "最新輸出" | `AgentDetailView.swift:388`, `:395`, `:403`, `:360` | OK | Local view settings | — |
