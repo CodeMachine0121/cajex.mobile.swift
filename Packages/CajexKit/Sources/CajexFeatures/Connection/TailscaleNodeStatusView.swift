@@ -27,13 +27,6 @@ struct TailscaleNodeStatusView: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 4)
-            CajexPillView(
-                badgeLabel,
-                foreground: tint,
-                background: tint.opacity(0.16),
-                border: tint.opacity(0.35),
-                isMonospaced: true
-            )
         }
     }
 
@@ -44,16 +37,6 @@ struct TailscaleNodeStatusView: View {
         case .needsLogin: return "person.crop.circle.badge.exclamationmark"
         case .running: return "checkmark.shield.fill"
         case .failed: return "exclamationmark.triangle.fill"
-        }
-    }
-
-    private var badgeLabel: String {
-        switch status {
-        case .stopped: return "Stopped"
-        case .starting: return "Starting"
-        case .needsLogin: return "Auth"
-        case .running: return "Encrypted"
-        case .failed: return "Fallback"
         }
     }
 
