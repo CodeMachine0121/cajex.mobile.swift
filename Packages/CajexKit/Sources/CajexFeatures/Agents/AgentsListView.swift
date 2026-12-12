@@ -112,19 +112,8 @@ public struct AgentsListView: View {
         }
         .sheet(isPresented: $showingStartSheet) {
             if let scopedProject {
-                StartAgentView(project: scopedProject) { name, program, permissionLevel, dir in
-                    let started = await viewModel.startAgent(
-                        projectId: scopedProject.projectId,
-                        name: name,
-                        program: program,
-                        permissionLevel: permissionLevel,
-                        workingDirectory: dir
-                    )
-                    if started != nil {
-                        showingStartSheet = false
-                        return nil
-                    }
-                    return viewModel.errorMessage ?? "無法啟動 Agent，請檢查 Daemon 狀態後再試。"
+                StartAgentView(viewModel: viewModel.makeStartAgentViewModel(for: scopedProject)) {
+                    showingStartSheet = false
                 }
             }
         }
@@ -252,8 +241,8 @@ public struct AgentsListView: View {
             .buttonStyle(.plain)
 
             HStack {
-                if !agent.permissionLevel.isEmpty {
-                    Text("權限：\(agent.permissionLevel)")
+                if !agent.permissionLevelDisplayLabel.isEmpty {
+                    Text("權限：\(agent.permissionLevelDisplayLabel)")
                         .font(.caption2.monospaced())
                         .foregroundStyle(palette.textMuted)
                 } else if let exitCode = agent.exitCode, agent.status == .exited {

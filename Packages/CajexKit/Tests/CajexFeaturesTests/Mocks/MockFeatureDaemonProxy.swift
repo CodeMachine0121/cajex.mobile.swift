@@ -13,6 +13,8 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
             )
         )
         var requestedFileChangePaths: [String] = []
+        var startedAgentInputs: [StartAgentInputDto] = []
+        var startAgentResult: Result<AgentDto, DomainError>?
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -98,7 +100,21 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
     }
 
     func startAgent(endpoint: DaemonEndpointVo, accessToken: String, input: StartAgentInputDto) async throws -> AgentDto {
-        AgentDto(agentId: "new-1", projectId: input.projectId, name: input.name, workingDirectory: input.workingDirectory, program: input.program, status: .running)
+        try state.withLock {
+            $0.startedAgentInputs.append(input)
+            if let configured = $0.startAgentResult {
+                return try configured.get()
+            }
+            return AgentDto(
+                agentId: "new-1",
+                projectId: input.projectId,
+                name: input.name,
+                workingDirectory: input.workingDirectory,
+                program: input.program,
+                permissionLevel: input.permissionLevel,
+                status: .running
+            )
+        }
     }
 
     func stopAgent(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) async throws -> AgentDto {

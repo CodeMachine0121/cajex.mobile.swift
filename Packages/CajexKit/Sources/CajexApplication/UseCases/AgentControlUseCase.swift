@@ -26,12 +26,28 @@ public actor AgentControlUseCase {
 
     /// Starts a new Agent on the remote host. Guarded against accidental duplicate creation on slow mobile links.
     public func startAgent(input: StartAgentInputDto) async throws -> AgentDto {
-        let key = "start-agent:\(input.projectId):\(input.name)"
+        let trimmedProgram = input.program.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedPermission = if let knownProgram = AgentProgramVo(rawValue: trimmedProgram) {
+            AgentProgramCapabilityDomain(program: knownProgram)
+                .resolveRawPermissionLevel(input.permissionLevel)
+        } else {
+            input.permissionLevel.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let normalizedInput = StartAgentInputDto(
+            projectId: input.projectId,
+            name: input.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            workingDirectory: input.workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines),
+            program: trimmedProgram,
+            permissionLevel: resolvedPermission
+        )
+
+        let key = "start-agent:\(normalizedInput.projectId):\(normalizedInput.name)"
         try nonIdempotentGuard.begin(operationKey: key, label: "啟動 Agent")
         defer { nonIdempotentGuard.finish(operationKey: key) }
 
         return try await connectionUseCase.executeAuthorized(isIdempotent: false) { endpoint, token in
-            try await daemonProxy.startAgent(endpoint: endpoint, accessToken: token, input: input)
+            try await daemonProxy.startAgent(endpoint: endpoint, accessToken: token, input: normalizedInput)
         }
     }
 

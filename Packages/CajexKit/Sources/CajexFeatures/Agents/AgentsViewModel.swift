@@ -66,28 +66,14 @@ public final class AgentsViewModel {
         }
     }
 
-    public func startAgent(
-        projectId: String,
-        name: String,
-        program: String,
-        permissionLevel: String = "",
-        workingDirectory: String
-    ) async -> AgentDto? {
+    public func startAgent(input: StartAgentInputDto) async -> AgentDto? {
         isMutating = true
         errorMessage = nil
         feedbackMessage = nil
         defer { isMutating = false }
 
         do {
-            let started = try await agentUseCase.startAgent(
-                input: StartAgentInputDto(
-                    projectId: projectId,
-                    name: name,
-                    workingDirectory: workingDirectory,
-                    program: program,
-                    permissionLevel: permissionLevel
-                )
-            )
+            let started = try await agentUseCase.startAgent(input: input)
             agents.insert(started, at: 0)
             feedbackMessage = "已啟動 Agent：\(started.name.isEmpty ? started.agentId : started.name)"
             return started
@@ -148,6 +134,17 @@ public final class AgentsViewModel {
 
     public func makeDetailViewModel(for agent: AgentDto) -> AgentDetailViewModel {
         AgentDetailViewModel(agent: agent, agentUseCase: agentUseCase, connectionViewModel: connectionViewModel)
+    }
+
+    public func makeStartAgentViewModel(for project: ProjectDto) -> StartAgentViewModel {
+        StartAgentViewModel(project: project) { [weak self] input in
+            guard let self else { return nil }
+            let started = await self.startAgent(input: input)
+            if started != nil {
+                return nil
+            }
+            return self.errorMessage ?? "無法啟動 Agent，請檢查 Daemon 狀態後再試。"
+        }
     }
 
     private func runFreezeMutation(projectId: String?, freezeAll: Bool, freeze: Bool) async {

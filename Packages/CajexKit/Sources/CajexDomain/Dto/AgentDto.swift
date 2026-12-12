@@ -39,4 +39,12 @@ public struct AgentDto: Equatable, Identifiable, Hashable, Sendable {
         self.exitCode = exitCode
         self.createdAtUnixMilli = createdAtUnixMilli
     }
+
+    /// Human-readable permission level label consistent with `AgentPermissionLevelVo`,
+    /// falling back to the raw value for unrecognized future levels.
+    public var permissionLevelDisplayLabel: String {
+        let trimmed = permissionLevel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        return AgentPermissionLevelVo(rawValue: trimmed)?.shortDisplayLabel ?? trimmed
+    }
 }

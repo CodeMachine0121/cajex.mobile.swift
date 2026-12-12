@@ -180,20 +180,9 @@ public struct DaemonWorkspaceView: View {
         }
         .sheet(isPresented: $showingStartAgentSheet) {
             if let project = projectsViewModel.activeProject {
-                StartAgentView(project: project) { name, program, permissionLevel, dir in
-                    let started = await agentsViewModel.startAgent(
-                        projectId: project.projectId,
-                        name: name,
-                        program: program,
-                        permissionLevel: permissionLevel,
-                        workingDirectory: dir
-                    )
-                    if started != nil {
-                        showingStartAgentSheet = false
-                        selectedTab = .agents
-                        return nil
-                    }
-                    return agentsViewModel.errorMessage ?? "無法啟動 Agent，請檢查 Daemon 狀態後再試。"
+                StartAgentView(viewModel: agentsViewModel.makeStartAgentViewModel(for: project)) {
+                    showingStartAgentSheet = false
+                    selectedTab = .agents
                 }
             }
         }

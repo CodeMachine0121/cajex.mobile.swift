@@ -84,4 +84,33 @@ struct AgentControlUseCaseTests {
         #expect(daemon.recorded.thawCalls.first?.projectId == nil)
         #expect(daemon.recorded.thawCalls.first?.all == true)
     }
+
+    @Test("啟動 Agent 時會依 Program 能力規則正規化不相容的權限等級並保留工作目錄")
+    func startAgentNormalizesIncompatiblePermissionLevel() async throws {
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+
+        let started = try await useCase.startAgent(
+            input: StartAgentInputDto(
+                projectId: "p1",
+                name: "  coder  ",
+                workingDirectory: "  /repo/sub  ",
+                program: "opencode",
+                permissionLevel: "auto"
+            )
+        )
+
+        #expect(started.workingDirectory == "/repo/sub")
+        #expect(started.permissionLevel == "")
+        #expect(daemon.recorded.startedAgentInputs == [
+            StartAgentInputDto(
+                projectId: "p1",
+                name: "coder",
+                workingDirectory: "/repo/sub",
+                program: "opencode",
+                permissionLevel: ""
+            )
+        ])
+    }
 }

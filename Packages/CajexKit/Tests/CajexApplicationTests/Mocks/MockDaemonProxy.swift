@@ -36,6 +36,7 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
             ProjectFreezeResultDto(projectIds: ["p1"], agentCount: 1)
         )
         var sendInputResult: Result<Void, DomainError> = .success(())
+        var startAgentResult: Result<AgentDto, DomainError>?
         var stopDaemonResult: Result<Int32, DomainError> = .success(1)
         var onCheckHealth: (@Sendable (DaemonEndpointVo) async -> Void)?
         var onRefreshToken: (@Sendable (String) async -> Void)?
@@ -56,6 +57,7 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
         var freezeCalls: [(projectId: String?, all: Bool)] = []
         var thawCalls: [(projectId: String?, all: Bool)] = []
         var sendInputCallCount = 0
+        var startedAgentInputs: [StartAgentInputDto] = []
         var stopDaemonAccessTokens: [String] = []
     }
 
@@ -185,7 +187,21 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
     }
 
     func startAgent(endpoint: DaemonEndpointVo, accessToken: String, input: StartAgentInputDto) async throws -> AgentDto {
-        AgentDto(agentId: "new-1", projectId: input.projectId, name: input.name, workingDirectory: input.workingDirectory, program: input.program, status: .running)
+        try state.withLock {
+            $0.startedAgentInputs.append(input)
+            if let configured = $0.startAgentResult {
+                return try configured.get()
+            }
+            return AgentDto(
+                agentId: "new-1",
+                projectId: input.projectId,
+                name: input.name,
+                workingDirectory: input.workingDirectory,
+                program: input.program,
+                permissionLevel: input.permissionLevel,
+                status: .running
+            )
+        }
     }
 
     func stopAgent(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) async throws -> AgentDto {
