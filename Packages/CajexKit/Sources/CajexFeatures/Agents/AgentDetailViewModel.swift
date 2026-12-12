@@ -3,38 +3,79 @@ import Observation
 import CajexDomain
 import CajexApplication
 
-/// Manages one Agent's live output stream, automatic foreground/network stream recovery, snapshot sync,
-/// and non-idempotent input delivery (including Ctrl+C).
+/// Drives one Agent's terminal: the raw PTY output stream (rebuilt on foreground / network recovery), the phone's
+/// keystrokes sent back as raw bytes, and resizing the Agent's PTY to the phone's terminal size.
 @MainActor
 @Observable
 public final class AgentDetailViewModel {
     public private(set) var agent: AgentDto
-    /// Rendered output lines, published at most once per `outputFlushInterval` while streaming.
-    public private(set) var outputLines: [TerminalLineVo] = []
-    /// Bumped on every publish so the view can follow the latest line without diffing `outputLines`.
-    public private(set) var outputRevision: Int = 0
     public private(set) var isStreaming: Bool = false
-    public private(set) var isSendingInput: Bool = false
     public private(set) var statusBanner: String?
     public private(set) var errorMessage: String?
+    /// Mirrors the accessory bar's sticky Ctrl so the bar can show it armed.
+    public private(set) var isControlArmed: Bool = false
+    /// Terminal font size in points; changing it changes the cell grid, which resizes the PTY.
+    public private(set) var fontSize: Double = 13
 
-    public var inputText: String = ""
+    public let fontSizeRange: ClosedRange<Double> = 8...24
 
     private let agentUseCase: AgentControlUseCase
     private let connectionViewModel: ConnectionViewModel
-    @ObservationIgnored private var sessionDomain = AgentSessionDomain()
+    @ObservationIgnored private var keyboard = TerminalKeyboardDomain()
     @ObservationIgnored private var streamTask: Task<Void, Never>?
-    @ObservationIgnored private var outputFlushTask: Task<Void, Never>?
-    /// Chunks arrive far faster than the screen can usefully redraw; coalesce them into ~12 updates per second.
-    private let outputFlushInterval: Duration = .milliseconds(80)
 
-    public init(agent: AgentDto, agentUseCase: AgentControlUseCase, connectionViewModel: ConnectionViewModel) {
+    /// The terminal screen; output arriving before it attaches waits in `pendingOutput`.
+    @ObservationIgnored private var outputSink: (@MainActor (TerminalOutputEventVo) -> Void)?
+    @ObservationIgnored private var pendingOutput: [TerminalOutputEventVo] = []
+    @ObservationIgnored private var pendingOutputByteCount = 0
+    private let pendingOutputByteLimit = 4 * 1024 * 1024
+
+    /// Keystrokes typed while a send is in flight are coalesced into the next send, in order.
+    @ObservationIgnored private var pendingInput = Data()
+    @ObservationIgnored private var inputTask: Task<Void, Never>?
+
+    @ObservationIgnored private var latestTerminalSize: TerminalSizeVo?
+    @ObservationIgnored private var appliedTerminalSize: TerminalSizeVo?
+    @ObservationIgnored private var resizeTask: Task<Void, Never>?
+    /// Rotation, keyboard show / hide and pinch-zoom report many sizes in a burst; only the settled one is sent.
+    private let resizeDebounce: Duration
+
+    public init(
+        agent: AgentDto,
+        agentUseCase: AgentControlUseCase,
+        connectionViewModel: ConnectionViewModel,
+        resizeDebounce: Duration = .milliseconds(150)
+    ) {
         self.agent = agent
         self.agentUseCase = agentUseCase
         self.connectionViewModel = connectionViewModel
+        self.resizeDebounce = resizeDebounce
     }
 
-    /// Rebuilds the output stream and pulls the latest Agent snapshot (called on initial appear, foreground resume, or 4G/5G switch).
+    /// Whether the Agent has a running program that can receive keystrokes (a queued Agent has not been launched yet).
+    public var acceptsInput: Bool {
+        agent.status.acceptsInput
+    }
+
+    // MARK: - Output
+
+    /// Connects the terminal screen. Output that arrived before it attached is delivered first.
+    public func attachTerminal(_ sink: @escaping @MainActor (TerminalOutputEventVo) -> Void) {
+        outputSink = sink
+        let backlog = pendingOutput
+        pendingOutput = []
+        pendingOutputByteCount = 0
+        for event in backlog {
+            sink(event)
+        }
+    }
+
+    public func detachTerminal() {
+        outputSink = nil
+    }
+
+    /// Rebuilds the output stream and pulls the latest Agent snapshot (called on initial appear, foreground resume,
+    /// or a network path change). The screen is reset first, because the Daemon replays the recent scrollback on connect.
     public func reconnectAndStream() async {
         stopStreaming()
         guard connectionViewModel.status.isAuthenticated else { return }
@@ -47,72 +88,44 @@ public final class AgentDetailViewModel {
         } catch is CancellationError {
             statusBanner = nil
             return
-        } catch let domainError as DomainError {
-            statusBanner = nil
-            errorMessage = domainError.userMessage
-            await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
-            return
         } catch {
             statusBanner = nil
-            errorMessage = error.localizedDescription
+            await present(error)
             return
         }
 
-        sessionDomain.resetForReconnect()
-        publishOutput()
+        emit(.reset)
         isStreaming = true
         statusBanner = "串流連線中"
+        // The PTY may have been resized by another viewer while this one was away; claim it again.
+        appliedTerminalSize = nil
+        scheduleResize()
 
         let useCase = self.agentUseCase
         let agentId = self.agent.agentId
         streamTask = Task { [weak self] in
             do {
                 let stream = try await useCase.streamOutput(agentId: agentId)
-                if let self {
-                    self.statusBanner = nil
-                } else {
-                    return
-                }
+                guard let self else { return }
+                self.statusBanner = nil
                 for try await chunk in stream {
                     if Task.isCancelled { break }
-                    guard let self else { break }
-                    self.sessionDomain.append(chunk: chunk)
-                    if self.outputFlushTask == nil {
-                        let interval = self.outputFlushInterval
-                        self.outputFlushTask = Task { [weak self] in
-                            try? await Task.sleep(for: interval) // Cancellation just means "flush now or never"; both are fine.
-                            guard !Task.isCancelled, let self else { return }
-                            self.publishOutput()
-                        }
-                    }
+                    self.emit(.output(chunk))
                 }
-                if let self {
-                    self.publishOutput()
-                    self.isStreaming = false
-                } else {
-                    return
-                }
-                // Refresh snapshot once stream closes so exit code / status is up to date.
+                self.isStreaming = false
+                // Refresh the snapshot once the stream closes so the exit code / status is up to date.
                 // Best-effort refresh: a failure here is already surfaced by the stream outcome, so it is safe to ignore.
                 if let latest = try? await useCase.getAgent(agentId: agentId) {
-                    self?.agent = latest
+                    self.agent = latest
                 }
             } catch is CancellationError {
                 self?.isStreaming = false
                 self?.statusBanner = nil
-            } catch let domainError as DomainError {
-                guard let self else { return }
-                self.publishOutput()
-                self.isStreaming = false
-                self.statusBanner = nil
-                self.errorMessage = domainError.userMessage
-                await self.connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
             } catch {
                 guard let self else { return }
-                self.publishOutput()
                 self.isStreaming = false
                 self.statusBanner = nil
-                self.errorMessage = error.localizedDescription
+                await self.present(error)
             }
         }
     }
@@ -120,48 +133,123 @@ public final class AgentDetailViewModel {
     public func stopStreaming() {
         streamTask?.cancel()
         streamTask = nil
-        if outputFlushTask != nil {
-            publishOutput()
-        }
+        resizeTask?.cancel()
+        resizeTask = nil
         isStreaming = false
     }
 
-    private func publishOutput() {
-        outputFlushTask?.cancel()
-        outputFlushTask = nil
-        outputLines = sessionDomain.lines
-        outputRevision += 1
-    }
-
-    public func sendTextInput(overrideText: String? = nil, appendNewline: Bool = true) async {
-        let textToSend = overrideText ?? inputText
-        guard !textToSend.isEmpty || appendNewline else { return }
-
-        isSendingInput = true
-        errorMessage = nil
-        defer { isSendingInput = false }
-
-        do {
-            try await agentUseCase.sendInput(
-                input: SendAgentInputDto(agentId: agent.agentId, text: textToSend, appendNewline: appendNewline)
-            )
-            if overrideText == nil {
-                inputText = ""
-            }
-        } catch is CancellationError {
+    private func emit(_ event: TerminalOutputEventVo) {
+        if let outputSink {
+            outputSink(event)
             return
-        } catch let domainError as DomainError {
-            errorMessage = domainError.userMessage
-            await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
-        } catch {
-            errorMessage = error.localizedDescription
+        }
+        switch event {
+        case .reset:
+            pendingOutput = [.reset]
+            pendingOutputByteCount = 0
+        case .output(let bytes):
+            pendingOutput.append(event)
+            pendingOutputByteCount += bytes.count
+            // Without a screen attached, keep only the most recent output; the next reconnect replays it anyway.
+            while pendingOutputByteCount > pendingOutputByteLimit, let first = pendingOutput.first {
+                pendingOutput.removeFirst()
+                if case .output(let dropped) = first {
+                    pendingOutputByteCount -= dropped.count
+                }
+            }
         }
     }
 
-    /// Sends ASCII ETX (`0x03`, Ctrl+C) to interrupt the foreground tool inside the Agent PTY.
-    public func sendControlC() async {
-        await sendTextInput(overrideText: "\u{03}", appendNewline: false)
+    // MARK: - Input
+
+    /// Bytes produced by the terminal's own keyboard handling (typed text, Return, Backspace, paste).
+    public func sendTyped(_ bytes: Data) {
+        enqueueInput(keyboard.encode(typed: bytes))
     }
+
+    /// Text from an accessory-bar symbol key (`|`, `~`, `-`…), subject to the sticky Ctrl like typed text.
+    public func type(_ text: String) {
+        enqueueInput(keyboard.encode(typed: Data(text.utf8)))
+    }
+
+    public func press(_ key: TerminalKeyVo, applicationCursorKeys: Bool = false) {
+        enqueueInput(keyboard.encode(key: key, applicationCursorKeys: applicationCursorKeys))
+    }
+
+    public func toggleControl() {
+        keyboard.toggleControl()
+        isControlArmed = keyboard.isControlArmed
+    }
+
+    /// Sends immediately when idle; bytes typed during an in-flight send ride along with the next one.
+    /// Input is never re-sent after a failure (it is not idempotent); bytes still queued then are dropped.
+    private func enqueueInput(_ bytes: Data) {
+        isControlArmed = keyboard.isControlArmed
+        guard acceptsInput, !bytes.isEmpty else { return }
+        pendingInput.append(bytes)
+        guard inputTask == nil else { return }
+
+        let useCase = self.agentUseCase
+        inputTask = Task { [weak self] in
+            while let self, !self.pendingInput.isEmpty {
+                let batch = self.pendingInput
+                self.pendingInput = Data()
+                do {
+                    try await useCase.sendInput(input: SendAgentInputDto(agentId: self.agent.agentId, bytes: batch))
+                } catch {
+                    self.pendingInput = Data()
+                    if !(error is CancellationError) {
+                        await self.present(error)
+                    }
+                }
+            }
+            self?.inputTask = nil
+        }
+    }
+
+    // MARK: - Size
+
+    public func setFontSize(_ size: Double) {
+        fontSize = min(max(size, fontSizeRange.lowerBound), fontSizeRange.upperBound)
+    }
+
+    /// The terminal screen's cell grid changed (layout, rotation, keyboard, font). The PTY follows after the burst settles.
+    public func terminalSizeChanged(_ size: TerminalSizeVo) {
+        latestTerminalSize = size
+        scheduleResize()
+    }
+
+    private func scheduleResize() {
+        resizeTask?.cancel()
+        let debounce = resizeDebounce
+        let useCase = self.agentUseCase
+        resizeTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: debounce)
+            } catch {
+                return // Superseded by a newer size or the screen went away.
+            }
+            // Only a launched program has a PTY to resize.
+            guard let self,
+                  let size = self.latestTerminalSize,
+                  size != self.appliedTerminalSize,
+                  self.acceptsInput,
+                  self.connectionViewModel.status.isAuthenticated
+            else { return }
+            do {
+                try await useCase.resizeAgent(input: ResizeAgentInputDto(agentId: self.agent.agentId, size: size))
+                self.appliedTerminalSize = size
+            } catch {
+                // Best effort, so no error banner: a failed resize only leaves the old size, and the next size change
+                // or reconnect retries it. An authorization failure still has to reach the connection flow.
+                if let domainError = error as? DomainError {
+                    await self.connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
+                }
+            }
+        }
+    }
+
+    // MARK: - Lifecycle
 
     public func stopAgent() async {
         errorMessage = nil
@@ -169,10 +257,16 @@ public final class AgentDetailViewModel {
             agent = try await agentUseCase.stopAgent(agentId: agent.agentId)
         } catch is CancellationError {
             return
-        } catch let domainError as DomainError {
+        } catch {
+            await present(error)
+        }
+    }
+
+    private func present(_ error: Error) async {
+        if let domainError = error as? DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
-        } catch {
+        } else {
             errorMessage = error.localizedDescription
         }
     }

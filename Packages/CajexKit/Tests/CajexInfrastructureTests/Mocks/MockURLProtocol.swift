@@ -12,6 +12,7 @@ final class MockURLProtocol: URLProtocol {
     struct RecordedRequest: Sendable {
         let path: String
         let authorization: String?
+        let body: Data?
     }
 
     private struct Registry {
@@ -44,7 +45,23 @@ final class MockURLProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
-        let recorded = RecordedRequest(path: url.path, authorization: request.value(forHTTPHeaderField: "Authorization"))
+        let recorded = RecordedRequest(
+            path: url.path,
+            authorization: request.value(forHTTPHeaderField: "Authorization"),
+            body: request.httpBody ?? request.httpBodyStream.map { stream in
+                // URLSession hands the body to protocols as a stream; read it back as-is.
+                stream.open()
+                defer { stream.close() }
+                var collected = Data()
+                var buffer = [UInt8](repeating: 0, count: 4_096)
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&buffer, maxLength: buffer.count)
+                    if count <= 0 { break }
+                    collected.append(buffer, count: count)
+                }
+                return collected
+            }
+        )
         let stub = Self.registry.withLock { registry -> Stub? in
             registry.requests[host, default: []].append(recorded)
             return registry.stubs[host]

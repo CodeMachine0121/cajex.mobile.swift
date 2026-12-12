@@ -57,6 +57,9 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
         var freezeCalls: [(projectId: String?, all: Bool)] = []
         var thawCalls: [(projectId: String?, all: Bool)] = []
         var sendInputCallCount = 0
+        var sentInputs: [SendAgentInputDto] = []
+        var resizeInputs: [ResizeAgentInputDto] = []
+        var streamedOutputChunks: [Data] = []
         var startedAgentInputs: [StartAgentInputDto] = []
         var stopDaemonAccessTokens: [String] = []
     }
@@ -205,12 +208,23 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
     func sendAgentInput(endpoint: DaemonEndpointVo, accessToken: String, input: SendAgentInputDto) async throws {
         try state.withLock {
             $0.sendInputCallCount += 1
+            $0.sentInputs.append(input)
             try $0.sendInputResult.get()
         }
     }
 
-    func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { $0.finish() }
+    func resizeAgent(endpoint: DaemonEndpointVo, accessToken: String, input: ResizeAgentInputDto) async throws {
+        state.withLock { $0.resizeInputs.append(input) }
+    }
+
+    func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<Data, Error> {
+        let chunks = state.withLock { $0.streamedOutputChunks }
+        return AsyncThrowingStream { continuation in
+            for chunk in chunks {
+                continuation.yield(chunk)
+            }
+            continuation.finish()
+        }
     }
 
     func freezeProjects(

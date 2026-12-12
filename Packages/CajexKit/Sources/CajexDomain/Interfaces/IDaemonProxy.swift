@@ -23,7 +23,9 @@ public protocol IDaemonProxy: Sendable {
     func startAgent(endpoint: DaemonEndpointVo, accessToken: String, input: StartAgentInputDto) async throws -> AgentDto
     func stopAgent(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) async throws -> AgentDto
     func sendAgentInput(endpoint: DaemonEndpointVo, accessToken: String, input: SendAgentInputDto) async throws
-    func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<String, Error>
+    func resizeAgent(endpoint: DaemonEndpointVo, accessToken: String, input: ResizeAgentInputDto) async throws
+    /// Raw PTY bytes: the Agent's recent scrollback replayed first, then live output. Never sanitized or re-chunked.
+    func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<Data, Error>
     func freezeProjects(endpoint: DaemonEndpointVo, accessToken: String, projectId: String?, freezeAll: Bool) async throws -> ProjectFreezeResultDto
     func thawProjects(endpoint: DaemonEndpointVo, accessToken: String, projectId: String?, thawAll: Bool) async throws -> ProjectFreezeResultDto
 

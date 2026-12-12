@@ -25,7 +25,7 @@ struct AgentControlUseCaseTests {
         let useCase = makeUseCases(daemon: daemon, repository: repository)
 
         await #expect(throws: DomainError.networkTimeout("cellular switch timeout")) {
-            try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", text: "y"))
+            try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", bytes: Data("y".utf8)))
         }
         #expect(daemon.recorded.sendInputCallCount == 1)
     }
@@ -37,7 +37,7 @@ struct AgentControlUseCaseTests {
         let useCase = makeUseCases(daemon: daemon, repository: repository)
 
         await #expect(throws: DomainError.unauthenticated("revoked")) {
-            try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", text: "y"))
+            try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", bytes: Data("y".utf8)))
         }
         #expect(daemon.recorded.sendInputCallCount == 1)
         #expect(daemon.recorded.refreshedTokens.isEmpty)
@@ -49,9 +49,36 @@ struct AgentControlUseCaseTests {
         let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
         let useCase = makeUseCases(daemon: daemon, repository: repository)
 
-        try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", text: "y"))
+        try await useCase.sendInput(input: SendAgentInputDto(agentId: "agent-1", bytes: Data("y".utf8)))
 
         #expect(daemon.recorded.sendInputCallCount == 1)
+    }
+
+    @Test("調整 PTY 尺寸時，把尺寸原樣交給 Daemon")
+    func resizeAgentForwardsSize() async throws {
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+        let input = ResizeAgentInputDto(agentId: "agent-1", size: TerminalSizeVo(columns: 44, rows: 28))
+
+        try await useCase.resizeAgent(input: input)
+
+        #expect(daemon.recorded.resizeInputs == [input])
+    }
+
+    @Test("串流輸出的 PTY 位元組原樣傳遞，不經任何清理")
+    func streamOutputPassesRawBytes() async throws {
+        let chunks = [Data("\u{1B}[1;3".utf8), Data("2mred\u{1B}[0m".utf8), Data([0xE5, 0xAE]), Data([0x8C])]
+        let daemon = MockDaemonProxy { $0.streamedOutputChunks = chunks }
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+
+        var received: [Data] = []
+        for try await chunk in try await useCase.streamOutput(agentId: "agent-1") {
+            received.append(chunk)
+        }
+
+        #expect(received == chunks)
     }
 
     @Test("串流輸出使用使用中連線的 Token 建立串流上下文")

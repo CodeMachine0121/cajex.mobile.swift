@@ -9,7 +9,6 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
     private let directStreamSession: URLSession
     private let tailscaleNodeProxy: TailscaleNodeProxy?
     private let envelopeCodec: ConnectEnvelopeCodec
-    private let textSanitizer: any ITerminalTextSanitizer
     private let requestTimeout: TimeInterval
     private let streamRequestTimeout: TimeInterval = 300
     private let streamResourceTimeout: TimeInterval = 3600
@@ -18,7 +17,6 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         tailscaleNodeProxy: TailscaleNodeProxy? = nil,
         session: URLSession? = nil,
         streamSession: URLSession? = nil,
-        textSanitizer: any ITerminalTextSanitizer = TerminalTextSanitizer(),
         requestTimeout: TimeInterval = 15
     ) {
         let config = URLSessionConfiguration.ephemeral
@@ -35,7 +33,6 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
 
         self.tailscaleNodeProxy = tailscaleNodeProxy
         self.envelopeCodec = ConnectEnvelopeCodec()
-        self.textSanitizer = textSanitizer
         self.requestTimeout = requestTimeout
     }
 
@@ -290,7 +287,7 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
     }
 
     public func sendAgentInput(endpoint: DaemonEndpointVo, accessToken: String, input: SendAgentInputDto) async throws {
-        let base64Bytes = input.encodedPayload().base64EncodedString()
+        let base64Bytes = input.bytes.base64EncodedString()
         let _: EmptyWire = try await unary(
             endpoint: endpoint,
             procedure: "/cajex.agent.v1.AgentService/SendInput",
@@ -299,17 +296,28 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         )
     }
 
+    public func resizeAgent(endpoint: DaemonEndpointVo, accessToken: String, input: ResizeAgentInputDto) async throws {
+        let _: EmptyWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.agent.v1.AgentService/ResizeAgent",
+            body: ResizeAgentRequestWire(
+                agentId: input.agentId,
+                size: TerminalSizeWire(columns: input.size.columns, rows: input.size.rows)
+            ),
+            accessToken: accessToken
+        )
+    }
+
     public func streamAgentOutput(
         endpoint: DaemonEndpointVo,
         accessToken: String,
         agentId: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<Data, Error> {
         let directStreamSession = self.directStreamSession
         let tailscaleNodeProxy = self.tailscaleNodeProxy
         let streamRequestTimeout = self.streamRequestTimeout
         let streamResourceTimeout = self.streamResourceTimeout
         let codec = self.envelopeCodec
-        let sanitizer = self.textSanitizer
 
         return AsyncThrowingStream { continuation in
             let task = Task {
@@ -341,8 +349,6 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
 
                     var buffer = Data()
                     var requiredByteCount = 5
-                    // PTY bytes split across frames (half a UTF-8 character, half an escape sequence) wait here.
-                    var carriedTerminalBytes = Data()
                     let decoder = JSONDecoder()
 
                     for try await byte in bytes {
@@ -368,16 +374,14 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                             }
 
                             // Frames that are not output chunks (keep-alives, unknown messages) are skipped on purpose.
+                            // PTY bytes are yielded untouched: the terminal emulator reassembles UTF-8 characters and
+                            // escape sequences split across frames, so nothing is carried or re-chunked here.
                             if let chunk = try? decoder.decode(StreamOutputChunkWire.self, from: frame.payload),
                                let base64 = chunk.data,
-                               let rawData = Data(base64Encoded: base64)
+                               let rawData = Data(base64Encoded: base64),
+                               !rawData.isEmpty
                             {
-                                carriedTerminalBytes.append(rawData)
-                                let sanitized = sanitizer.sanitizeStream(carriedTerminalBytes)
-                                carriedTerminalBytes = sanitized.unconsumedBytes
-                                if !sanitized.text.isEmpty {
-                                    continuation.yield(sanitized.text)
-                                }
+                                continuation.yield(rawData)
                             }
                         }
                     }

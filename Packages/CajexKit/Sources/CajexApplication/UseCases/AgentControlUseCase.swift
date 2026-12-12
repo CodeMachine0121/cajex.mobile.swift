@@ -62,7 +62,7 @@ public actor AgentControlUseCase {
         }
     }
 
-    /// Sends text input or confirmation reply bytes into an Agent PTY.
+    /// Writes raw terminal bytes (keystrokes, pastes, control sequences) into an Agent PTY.
     /// Strictly non-idempotent: rejects concurrent duplicate submissions and never auto-retries on timeout.
     public func sendInput(input: SendAgentInputDto) async throws {
         let key = "send-input:\(input.agentId)"
@@ -74,8 +74,17 @@ public actor AgentControlUseCase {
         }
     }
 
-    /// Opens a fresh Connect-RPC server output stream for the given Agent (re-called after foreground/network switches).
-    public func streamOutput(agentId: String) async throws -> AsyncThrowingStream<String, Error> {
+    /// Resizes an Agent's PTY to the viewer's terminal size; the Daemon signals SIGWINCH so full-screen programs redraw.
+    /// Setting a size is idempotent, so it may be retried after a token refresh.
+    public func resizeAgent(input: ResizeAgentInputDto) async throws {
+        try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
+            try await daemonProxy.resizeAgent(endpoint: endpoint, accessToken: token, input: input)
+        }
+    }
+
+    /// Opens a fresh Connect-RPC server output stream of raw PTY bytes for the given Agent: the recent scrollback is
+    /// replayed first, then live output (re-called after foreground/network switches).
+    public func streamOutput(agentId: String) async throws -> AsyncThrowingStream<Data, Error> {
         let context = try await connectionUseCase.authorizedStreamContext()
         return daemonProxy.streamAgentOutput(endpoint: context.endpoint, accessToken: context.accessToken, agentId: agentId)
     }

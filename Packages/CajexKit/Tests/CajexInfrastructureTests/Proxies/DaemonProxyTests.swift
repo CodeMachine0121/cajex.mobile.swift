@@ -146,43 +146,76 @@ struct DaemonProxyTests {
         #expect(health.serving)
     }
 
-    @Test("串流輸出：解碼封包、移除終端機控制碼並在結束封包收尾")
-    func streamsSanitizedOutput() async throws {
+    struct RawStreamScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let raw: Data
+        let splitOffsets: [Int]
+    }
+
+    static let rawStreamScenarios: [RawStreamScenario] = [
+        .init(testDescription: "顏色與游標控制碼原封不動", raw: Data("\u{1B}[31mhello\u{1B}[0m\u{1B}[2J\u{1B}[H".utf8), splitOffsets: []),
+        .init(testDescription: "UTF-8 字元被切在兩個封包之間", raw: Data("完成 ✅".utf8), splitOffsets: [1, 4]),
+        .init(testDescription: "控制碼被切在兩個封包之間", raw: Data("a\u{1B}[38;5;208mb\u{1B}[?1049h".utf8), splitOffsets: [2, 6, 13]),
+        .init(testDescription: "非 UTF-8 位元組也原樣保留", raw: Data([0x1B, 0x5B, 0x41, 0xFF, 0x00, 0x0D, 0x0A]), splitOffsets: [3]),
+    ]
+
+    @Test("串流輸出：每個封包的 PTY 位元組依序原樣送出，合併後與原始輸出完全相同", arguments: rawStreamScenarios)
+    func streamsRawBytes(scenario: RawStreamScenario) async throws {
         let codec = ConnectEnvelopeCodec()
-        let colored = Data("\u{1B}[31mhello\u{1B}[0m".utf8).base64EncodedString()
-        let body = codec.encodeFrame(payload: Data(#"{"data":"\#(colored)"}"#.utf8))
-            + codec.encodeFrame(payload: Data("{}".utf8), flags: codec.endStreamFlag)
+        let bounds = [0] + scenario.splitOffsets + [scenario.raw.count]
+        let parts = zip(bounds, bounds.dropFirst()).map { scenario.raw.subdata(in: $0..<$1) }
+        let body = parts.reduce(Data()) { body, part in
+            body + codec.encodeFrame(payload: Data(#"{"data":"\#(part.base64EncodedString())"}"#.utf8))
+        } + codec.encodeFrame(payload: Data("{}".utf8), flags: codec.endStreamFlag)
         let fixture = try makeFixture(stub: .response(statusCode: 200, body: body))
 
-        var chunks: [String] = []
+        var chunks: [Data] = []
         for try await chunk in fixture.proxy.streamAgentOutput(endpoint: fixture.endpoint, accessToken: "tok", agentId: "agent-1") {
             chunks.append(chunk)
         }
 
-        #expect(chunks == ["hello"])
+        #expect(chunks == parts)
+        #expect(chunks.reduce(Data(), +) == scenario.raw)
         #expect(MockURLProtocol.recordedRequests(host: fixture.host).first?.path == "/cajex.agent.v1.AgentService/StreamOutput")
     }
 
-    @Test("串流輸出：UTF-8 字元與控制碼被切在兩個封包之間時，仍還原為正確文字")
-    func streamsOutputSplitAcrossFrames() async throws {
-        let codec = ConnectEnvelopeCodec()
-        let raw = Data("完成\u{1B}[32m ✅\u{1B}[0m".utf8)
-        let firstPart = raw.prefix(4).base64EncodedString()
-        let secondPart = raw.dropFirst(4).prefix(5).base64EncodedString()
-        let thirdPart = raw.dropFirst(9).base64EncodedString()
-        let body = codec.encodeFrame(payload: Data(#"{"data":"\#(firstPart)"}"#.utf8))
-            + codec.encodeFrame(payload: Data(#"{"data":"\#(secondPart)"}"#.utf8))
-            + codec.encodeFrame(payload: Data(#"{"data":"\#(thirdPart)"}"#.utf8))
-            + codec.encodeFrame(payload: Data("{}".utf8), flags: codec.endStreamFlag)
-        let fixture = try makeFixture(stub: .response(statusCode: 200, body: body))
+    @Test("調整 PTY 尺寸：呼叫 ResizeAgent 並帶上欄數與列數")
+    func resizeAgent() async throws {
+        let fixture = try makeFixture(stub: jsonStub(200, "{}"))
 
-        var chunks: [String] = []
-        for try await chunk in fixture.proxy.streamAgentOutput(endpoint: fixture.endpoint, accessToken: "tok", agentId: "agent-1") {
-            chunks.append(chunk)
-        }
+        try await fixture.proxy.resizeAgent(
+            endpoint: fixture.endpoint,
+            accessToken: "tok",
+            input: ResizeAgentInputDto(agentId: "agent-1", size: TerminalSizeVo(columns: 48, rows: 30))
+        )
 
-        #expect(chunks.joined() == "完成 ✅")
-        #expect(!chunks.joined().contains("\u{FFFD}"))
+        let request = try #require(MockURLProtocol.recordedRequests(host: fixture.host).first)
+        #expect(request.path == "/cajex.agent.v1.AgentService/ResizeAgent")
+        #expect(request.authorization == "Bearer tok")
+        let body = try #require(request.body)
+        let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["agentId"] as? String == "agent-1")
+        let size = try #require(json["size"] as? [String: Any])
+        #expect(size["columns"] as? Int == 48)
+        #expect(size["rows"] as? Int == 30)
+    }
+
+    @Test("送出輸入：原始位元組以 base64 傳給 SendInput，不加任何換行")
+    func sendInputCarriesRawBytes() async throws {
+        let fixture = try makeFixture(stub: jsonStub(200, "{}"))
+        let bytes = Data([0x1B, 0x5B, 0x41, 0x03, 0x0D])
+
+        try await fixture.proxy.sendAgentInput(
+            endpoint: fixture.endpoint,
+            accessToken: "tok",
+            input: SendAgentInputDto(agentId: "agent-1", bytes: bytes)
+        )
+
+        let request = try #require(MockURLProtocol.recordedRequests(host: fixture.host).first)
+        #expect(request.path == "/cajex.agent.v1.AgentService/SendInput")
+        let body = try #require(request.body)
+        let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["data"] as? String == bytes.base64EncodedString())
     }
 
     @Test("OpenProject 與 CloseProject：正確對應 Connect-RPC 路徑與專案 DTO")

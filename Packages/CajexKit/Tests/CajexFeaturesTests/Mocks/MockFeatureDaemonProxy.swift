@@ -15,7 +15,12 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
         var requestedFileChangePaths: [String] = []
         var startedAgentInputs: [StartAgentInputDto] = []
         var startAgentResult: Result<AgentDto, DomainError>?
-        var streamedOutputChunks: [String] = []
+        var streamedOutputChunks: [Data] = []
+        var agentStatus: AgentStatusVo = .running
+        var sentInputs: [SendAgentInputDto] = []
+        /// Each `SendInput` call waits this long before returning, to model a slow mobile link.
+        var sendInputDelay: Duration = .zero
+        var resizeInputs: [ResizeAgentInputDto] = []
         var agentListSnapshot = AgentListSnapshotDto(agents: [], frozenProjectIds: [])
     }
 
@@ -92,7 +97,8 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
     }
 
     func getAgent(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) async throws -> AgentDto {
-        AgentDto(agentId: agentId, projectId: "p1", name: "a1", workingDirectory: "/tmp", program: "codex", status: .running)
+        let status = state.withLock { $0.agentStatus }
+        return AgentDto(agentId: agentId, projectId: "p1", name: "a1", workingDirectory: "/tmp", program: "codex", status: status)
     }
 
     func startAgent(endpoint: DaemonEndpointVo, accessToken: String, input: StartAgentInputDto) async throws -> AgentDto {
@@ -117,9 +123,19 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
         AgentDto(agentId: agentId, projectId: "p1", name: "a1", workingDirectory: "/tmp", program: "codex", status: .exited)
     }
 
-    func sendAgentInput(endpoint: DaemonEndpointVo, accessToken: String, input: SendAgentInputDto) async throws {}
+    func sendAgentInput(endpoint: DaemonEndpointVo, accessToken: String, input: SendAgentInputDto) async throws {
+        let delay = state.withLock {
+            $0.sentInputs.append(input)
+            return $0.sendInputDelay
+        }
+        try await Task.sleep(for: delay)
+    }
 
-    func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<String, Error> {
+    func resizeAgent(endpoint: DaemonEndpointVo, accessToken: String, input: ResizeAgentInputDto) async throws {
+        state.withLock { $0.resizeInputs.append(input) }
+    }
+
+    func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<Data, Error> {
         let chunks = state.withLock { $0.streamedOutputChunks }
         return AsyncThrowingStream { continuation in
             for chunk in chunks {

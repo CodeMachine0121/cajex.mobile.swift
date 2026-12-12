@@ -1,18 +1,12 @@
 import Foundation
 
+/// Raw bytes to write into an Agent's PTY, exactly as a terminal keyboard would produce them.
 public struct SendAgentInputDto: Equatable, Sendable {
     public let agentId: String
-    public let text: String
-    public let appendNewline: Bool
+    public let bytes: Data
 
-    public init(agentId: String, text: String, appendNewline: Bool = true) {
+    public init(agentId: String, bytes: Data) {
         self.agentId = agentId
-        self.text = text
-        self.appendNewline = appendNewline
-    }
-
-    public func encodedPayload() -> Data {
-        let payload = appendNewline ? (text + "\r") : text
-        return Data(payload.utf8)
+        self.bytes = bytes
     }
 }
