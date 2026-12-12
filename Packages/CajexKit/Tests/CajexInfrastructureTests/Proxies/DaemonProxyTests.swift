@@ -12,7 +12,7 @@ struct DaemonProxyTests {
     }
 
     private func makeFixture(stub: MockURLProtocol.Stub) throws -> Fixture {
-        let host = "stub-\(UUID().uuidString.lowercased()).test"
+        let host = "stub-\(UUID().uuidString.lowercased()).ts.net"
         MockURLProtocol.register(host: host, stub: stub)
         let endpoint = try DaemonEndpointVo(rawInput: "http://\(host):41643")
         // The embedded node is running: every request goes through the tailnet session.
@@ -149,7 +149,7 @@ struct DaemonProxyTests {
     ]
 
     private func makeRoutingFixture(scenario: RoutingScenario, stub: MockURLProtocol.Stub) throws -> Fixture {
-        let host = "stub-\(UUID().uuidString.lowercased()).test"
+        let host = "stub-\(UUID().uuidString.lowercased()).ts.net"
         MockURLProtocol.register(host: host, stub: stub)
         let tailnet = MockURLProtocol.makeSession(route: "tailnet")
         let system = MockURLProtocol.makeSession(route: "system")
@@ -230,7 +230,7 @@ struct DaemonProxyTests {
 
     @Test("內嵌節點未連結 TailscaleKit 時（真實 TailscaleNodeProxy），http 請求一律拒絕")
     func realNodeWithoutTailnetRefusesCleartext() async throws {
-        let host = "stub-\(UUID().uuidString.lowercased()).test"
+        let host = "stub-\(UUID().uuidString.lowercased()).ts.net"
         MockURLProtocol.register(host: host, stub: jsonStub(200, #"{"status":"SERVING_STATUS_SERVING","version":"1.0.0","processId":1}"#))
         let node = TailscaleNodeProxy(
             stateDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("tailscale_state_\(UUID().uuidString)"),
