@@ -1,7 +1,8 @@
 import SwiftUI
 import CajexDomain
 
-/// Quick server switcher sheet accessible from the persistent workspace top bar.
+/// Quick server switcher opened from the workspace header: checkmark marks the active server,
+/// then "add" and "manage" rows at the end of the list.
 struct ServerSwitcherSheet: View {
     let connectionViewModel: ConnectionViewModel
     let onSelectServer: (String) -> Void
@@ -14,81 +15,26 @@ struct ServerSwitcherSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(connectionViewModel.connections) { connection in
-                        let isActive = connection.isActive
-                        let accent = isActive
-                            ? (connectionViewModel.status.isAuthenticated ? palette.emerald : palette.amber)
-                            : palette.cyan
-
-                        Button {
-                            onSelectServer(connection.connectionId)
-                        } label: {
-                            HStack(spacing: 10) {
-                                CajexStatusDotView(color: accent, size: 8)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(connection.host)
-                                            .font(.subheadline.weight(.bold))
-                                            .foregroundStyle(palette.textPrimary)
-                                        if isActive {
-                                            Text("(目前)")
-                                                .font(.caption2.weight(.semibold))
-                                                .foregroundStyle(palette.emerald)
-                                        }
-                                    }
-                                    Text(connection.endpoint)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(palette.textSecondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                CajexPillView(
-                                    isActive ? (connectionViewModel.status.isAuthenticated ? "已連線" : "目前主機") : "切換",
-                                    foreground: accent,
-                                    background: accent.opacity(0.16)
-                                )
+                VStack(alignment: .leading, spacing: 16) {
+                    CajexListGroup {
+                        ForEach(Array(connectionViewModel.connections.enumerated()), id: \.element.id) { index, connection in
+                            if index > 0 {
+                                CajexRowDivider()
                             }
-                            .padding(13)
-                            .background(palette.surface)
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 14)
-                                    .stroke(isActive ? palette.emeraldBorder : palette.borderHairline, lineWidth: 1)
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            serverRow(connection)
                         }
-                        .buttonStyle(.plain)
                     }
 
-                    Button(action: onReturnToHub) {
-                        Label("返回完整 Server Hub 管理頁", systemImage: "arrow.left")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.textPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(palette.surfaceElevated)
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .stroke(palette.borderHairline, lineWidth: 1)
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
-                    .padding(.top, 4)
-
-                    Button(action: onAddNewServer) {
-                        Label("配對新的 Daemon Server", systemImage: "plus")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(palette.onAmber)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(palette.amber)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    CajexListGroup {
+                        actionRow("新增主機", systemImage: "plus", color: palette.amber, action: onAddNewServer)
+                        CajexRowDivider()
+                        actionRow("管理主機", systemImage: "list.bullet", color: palette.textPrimary, action: onReturnToHub)
                     }
                 }
                 .padding(16)
             }
             .background(palette.canvas.ignoresSafeArea())
-            .navigationTitle("切換 Daemon Server")
+            .navigationTitle("切換主機")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(palette.barBackground, for: .navigationBar)
@@ -102,5 +48,61 @@ struct ServerSwitcherSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func serverRow(_ connection: SavedConnectionDto) -> some View {
+        let dotColor = connection.isActive
+            ? (connectionViewModel.status.isAuthenticated ? palette.emerald : palette.amber)
+            : palette.textMuted
+
+        return Button {
+            onSelectServer(connection.connectionId)
+        } label: {
+            HStack(spacing: 12) {
+                CajexStatusDotView(color: dotColor, size: 8)
+                    .frame(width: 12)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(connection.host)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.textPrimary)
+                        .lineLimit(1)
+                    Text(connection.endpoint)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer()
+                if connection.isActive {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(palette.amber)
+                        .accessibilityLabel("使用中")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func actionRow(_ title: String, systemImage: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(color)
+                    .frame(width: 12)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(color)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

@@ -1,8 +1,8 @@
 import SwiftUI
 import CajexDomain
 
-/// Tier 2 — Daemon Workspace: Persistent top context bar (active server chip, project switcher pill, ⌘K quick command sheet),
-/// contextual frozen banner, and 3 remote-allowed tabs (Agents, Review / Changes, Projects & Daemon).
+/// Tier 2 — Daemon Workspace: compact header (project title opens the project switcher, server line opens the
+/// server switcher, one command button), a frozen banner when relevant, and 3 tabs (Agents, Review, Projects).
 public struct DaemonWorkspaceView: View {
     public enum WorkspaceTab: Hashable, Sendable {
         case agents
@@ -111,7 +111,7 @@ public struct DaemonWorkspaceView: View {
                         onOpenServerSwitcher: { showingServerSwitcher = true },
                         onReturnToHub: onReturnToHub
                     )
-                    .navigationTitle("專案與主機")
+                    .navigationTitle("專案")
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.hidden, for: .navigationBar)
@@ -171,7 +171,6 @@ public struct DaemonWorkspaceView: View {
         }
         .sheet(isPresented: $showingCommandSheet) {
             QuickCommandSheet(
-                activeServerName: connectionViewModel.activeConnection?.host ?? "未選擇主機",
                 activeProjectName: projectsViewModel.activeProject?.name,
                 isCurrentProjectFrozen: isCurrentProjectFrozen,
                 onSelect: handleCommand,
@@ -192,19 +191,19 @@ public struct DaemonWorkspaceView: View {
             }
         }
         .confirmationDialog(
-            "高風險操作（步驟 1/2）：停止遠端 Cajex Daemon？",
+            "停止遠端 Daemon？（1/2）",
             isPresented: $showingStopDaemonStepOne,
             titleVisibility: .visible
         ) {
-            Button("繼續進行最終確認", role: .destructive) {
+            Button("繼續", role: .destructive) {
                 showingStopDaemonFinalAlert = true
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("停止後此主機上所有執行中的 Agents 與遠端連線都會立即中斷，必須回到主機本機才能重新啟動 Daemon。")
+            Text("所有執行中的 Agents 會中斷，需在主機本機重新啟動。")
         }
-        .alert("最終確認（步驟 2/2）：立即停止 Daemon", isPresented: $showingStopDaemonFinalAlert) {
-            Button("立即停止遠端 Daemon", role: .destructive) {
+        .alert("立即停止 Daemon？（2/2）", isPresented: $showingStopDaemonFinalAlert) {
+            Button("停止", role: .destructive) {
                 Task {
                     await connectionViewModel.stopRemoteDaemon()
                     onReturnToHub()
@@ -212,121 +211,78 @@ public struct DaemonWorkspaceView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("確認要向 \(connectionViewModel.activeConnection?.host ?? "目前主機") 送出 StopDaemon 指令嗎？")
+            Text(connectionViewModel.activeConnection?.host ?? "目前主機")
         }
     }
 
     private var persistentContextBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Button {
+                    showingProjectSwitcher = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(projectsViewModel.activeProject?.name ?? (projectsViewModel.isLoading ? "載入中…" : "選擇專案"))
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+                        if isCurrentProjectFrozen {
+                            Image(systemName: "snowflake")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.violet)
+                                .accessibilityLabel("已凍結")
+                        }
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(palette.textMuted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("切換專案")
+
                 Button {
                     showingServerSwitcher = true
                 } label: {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 6) {
                         CajexStatusDotView(
                             color: connectionViewModel.status.isAuthenticated ? palette.emerald : palette.amber,
-                            size: 7
+                            size: 6
                         )
                         Text(connectionViewModel.activeConnection?.host ?? "未選擇主機")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(palette.textPrimary)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.textSecondary)
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(palette.textMuted)
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(palette.surface)
-                    .overlay {
-                        Capsule().stroke(palette.borderHairline, lineWidth: 1)
-                    }
-                    .clipShape(Capsule())
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
                 }
-
-                Spacer()
-
-                Button {
-                    Task { await syncWorkspace(force: true) }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(palette.textPrimary)
-                        .frame(width: 32, height: 32)
-                        .background(palette.surface)
-                        .overlay {
-                            Circle().stroke(palette.borderHairline, lineWidth: 1)
-                        }
-                        .clipShape(Circle())
-                }
-                .accessibilityLabel("重新同步")
-
-                Button {
-                    showingCommandSheet = true
-                } label: {
-                    Text("⌘K")
-                        .font(.caption.monospaced().weight(.bold))
-                        .foregroundStyle(palette.amber)
-                        .padding(.horizontal, 11)
-                        .frame(height: 32)
-                        .background(palette.amberSoft)
-                        .overlay {
-                            Capsule().stroke(palette.amberBorder, lineWidth: 1)
-                        }
-                        .clipShape(Capsule())
-                }
-                .accessibilityLabel("快速指令面板")
+                .buttonStyle(.plain)
+                .accessibilityHint("切換主機")
             }
+
+            Spacer(minLength: 8)
 
             Button {
-                showingProjectSwitcher = true
+                showingCommandSheet = true
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "folder.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.amber)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(projectsViewModel.activeProject?.name ?? (projectsViewModel.isLoading ? "載入專案中..." : "尚未選擇專案"))
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(palette.textPrimary)
-                                .lineLimit(1)
-                            if isCurrentProjectFrozen {
-                                CajexPillView("❄ Frozen", foreground: palette.violet, background: palette.violetSoft)
-                            }
-                        }
-                        if let project = projectsViewModel.activeProject {
-                            HStack(spacing: 4) {
-                                if !project.currentBranch.isEmpty {
-                                    Text("⎇ \(project.currentBranch) ·")
-                                }
-                                Text(project.isOpen ? "開啟中" : "已關閉")
-                            }
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(palette.textSecondary)
-                        }
+                Image(systemName: "command")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(palette.textPrimary)
+                    .frame(width: 44, height: 44)
+                    .background(palette.surface)
+                    .overlay {
+                        Circle().stroke(palette.borderHairline, lineWidth: 1)
                     }
-
-                    Spacer()
-
-                    Text("切換專案 ▾")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.textMuted)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(palette.surface)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(palette.borderHairline, lineWidth: 1)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(Circle())
             }
-            .buttonStyle(.plain)
+            .accessibilityLabel("指令")
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
         .padding(.bottom, 10)
         .background(palette.barBackground)
         .overlay(alignment: .bottom) {
@@ -336,19 +292,20 @@ public struct DaemonWorkspaceView: View {
 
     private func frozenBanner(project: ProjectDto) -> some View {
         HStack(spacing: 10) {
-            Text("❄ 專案已凍結 — 新任務與自動排程暫停")
-                .font(.caption.weight(.semibold))
+            Image(systemName: "snowflake")
                 .foregroundStyle(palette.violet)
-                .lineLimit(1)
+            Text("專案已凍結")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.violet)
             Spacer()
             Button {
                 Task { await agentsViewModel.thawProject(projectId: project.projectId) }
             } label: {
                 Text("解除凍結")
-                    .font(.caption2.weight(.bold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(palette.violet)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 32)
                     .background(palette.violet.opacity(0.18))
                     .overlay {
                         Capsule().stroke(palette.violetBorder, lineWidth: 1)
@@ -357,7 +314,7 @@ public struct DaemonWorkspaceView: View {
             }
             .disabled(agentsViewModel.isMutating)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(palette.violetSoft)
         .overlay(alignment: .bottom) {
