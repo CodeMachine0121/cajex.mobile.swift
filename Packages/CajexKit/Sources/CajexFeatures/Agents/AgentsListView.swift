@@ -43,7 +43,9 @@ public struct AgentsListView: View {
 
                 filterBar
 
-                if let scopedProject, connectionViewModel.status.isAuthenticated {
+                if let scopedProject,
+                   connectionViewModel.status.isAuthenticated,
+                   viewModel.canStartAgent(in: scopedProject) {
                     Button {
                         showingStartSheet = true
                     } label: {
@@ -78,7 +80,9 @@ public struct AgentsListView: View {
                     emptyCard(
                         icon: "cpu",
                         title: filter == .all ? "目前沒有 Agent" : "此分類下沒有 Agent",
-                        subtitle: "可切換篩選條件，或點擊上方按鈕在此專案啟動新 Agent。"
+                        subtitle: viewModel.canStartAgent(in: scopedProject)
+                            ? "可切換篩選條件，或點擊上方按鈕在此專案啟動新 Agent。"
+                            : "可切換篩選條件。專案開啟後才能啟動 Agent。"
                     )
                 } else {
                     LazyVStack(spacing: 10) {
@@ -111,7 +115,7 @@ public struct AgentsListView: View {
             )
         }
         .sheet(isPresented: $showingStartSheet) {
-            if let scopedProject {
+            if let scopedProject, viewModel.canStartAgent(in: scopedProject) {
                 StartAgentView(viewModel: viewModel.makeStartAgentViewModel(for: scopedProject)) {
                     showingStartSheet = false
                 }

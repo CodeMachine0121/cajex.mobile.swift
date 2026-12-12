@@ -29,6 +29,7 @@ struct QuickCommandSheet: View {
     }
 
     let activeProjectName: String?
+    let canStartAgent: Bool
     let isCurrentProjectFrozen: Bool
     let onSelect: (CommandAction) -> Void
     let onDismiss: () -> Void
@@ -117,7 +118,9 @@ struct QuickCommandSheet: View {
     private var commands: [CommandItem] {
         var list: [CommandItem] = []
         if activeProjectName != nil {
-            list.append(CommandItem(action: .startAgent, icon: "play.fill", title: "啟動 Agent", isDestructive: false))
+            if canStartAgent {
+                list.append(CommandItem(action: .startAgent, icon: "play.fill", title: "啟動 Agent", isDestructive: false))
+            }
             list.append(CommandItem(
                 action: .toggleFreezeCurrent,
                 icon: isCurrentProjectFrozen ? "sun.max.fill" : "snowflake",

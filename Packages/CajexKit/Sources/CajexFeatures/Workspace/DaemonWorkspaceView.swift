@@ -172,13 +172,14 @@ public struct DaemonWorkspaceView: View {
         .sheet(isPresented: $showingCommandSheet) {
             QuickCommandSheet(
                 activeProjectName: projectsViewModel.activeProject?.name,
+                canStartAgent: agentsViewModel.canStartAgent(in: projectsViewModel.activeProject),
                 isCurrentProjectFrozen: isCurrentProjectFrozen,
                 onSelect: handleCommand,
                 onDismiss: { showingCommandSheet = false }
             )
         }
         .sheet(isPresented: $showingStartAgentSheet) {
-            if let project = projectsViewModel.activeProject {
+            if let project = projectsViewModel.activeProject, agentsViewModel.canStartAgent(in: project) {
                 StartAgentView(viewModel: agentsViewModel.makeStartAgentViewModel(for: project)) {
                     showingStartAgentSheet = false
                     selectedTab = .agents

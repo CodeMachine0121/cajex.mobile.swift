@@ -31,6 +31,11 @@ public final class AgentsViewModel {
         frozenProjectIds.contains(projectId)
     }
 
+    /// The Daemon refuses `StartAgent` for a project that is not open, so a closed project offers no start entry.
+    public func canStartAgent(in project: ProjectDto?) -> Bool {
+        project?.isOpen == true
+    }
+
     public func updateScope(projectId: String) async {
         guard scopedProjectId != projectId else { return }
         scopedProjectId = projectId
