@@ -11,7 +11,8 @@ import TailscaleKit
 /// - `makeSession` returns a `URLSession` whose traffic is proxied through the node's loopback SOCKS5 server
 ///   (`URLSessionConfiguration.tailscaleSession(node)`), so `DaemonProxy` reaches the Mac without the Tailscale app.
 /// - Without the TailscaleKit XCFramework (see `Scripts/build-libtailscale-xcframework.sh`) the node reports
-///   `.failed` and `makeSession` returns nil, so `DaemonProxy` keeps working through the system network path.
+///   `.failed` and `makeSession` returns nil; `DaemonProxy` then refuses every non-HTTPS request instead of sending
+///   it over the system network.
 public actor TailscaleNodeProxy: ITailscaleNodeProxy {
     private let stateDirectoryURL: URL
     private let hostname: String
@@ -41,7 +42,7 @@ public actor TailscaleNodeProxy: ITailscaleNodeProxy {
         }
         return await settledStatus()
         #else
-        status = .failed("此版本未內嵌 TailscaleKit（請執行 Scripts/build-libtailscale-xcframework.sh），目前沿用系統網路連線。")
+        status = .failed("此版本未內嵌 TailscaleKit（請執行 Scripts/build-libtailscale-xcframework.sh），未經 tailnet 的明文連線將一律拒絕。")
         return status
         #endif
     }
@@ -97,7 +98,7 @@ public actor TailscaleNodeProxy: ITailscaleNodeProxy {
     }
 
     /// A `URLSession` routed through the embedded node, or nil when the node is not running
-    /// (callers then fall back to a direct session).
+    /// (callers must then refuse any request that is not protected by TLS; see `DaemonTransportPolicyDomain`).
     public func makeSession(requestTimeout: TimeInterval, resourceTimeout: TimeInterval) async -> URLSession? {
         #if canImport(TailscaleKit)
         guard let node, await currentStatus().isRunning else { return nil }

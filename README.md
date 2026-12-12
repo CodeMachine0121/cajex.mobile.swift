@@ -36,6 +36,11 @@ userspace Tailscale 節點：
 - 節點身分與登入狀態存放於 `Application Support/tailscale_state`，重啟後維持同一個 Tailscale 節點。
 - 尚未登入 tailnet 時，「新增連線」畫面會出現「登入 Tailscale 網路」，以 `ASWebAuthenticationSession` 在 App 內完成一次性登入。
 - `DaemonProxy` 在節點執行中時，透過節點的 loopback SOCKS `URLSession`（`URLSessionConfiguration.tailscaleSession(node)`）呼叫 Daemon。
+- **Fail closed**：節點未執行（未登入、啟動失敗或未連結 TailscaleKit）時，`DaemonProxy` 不會改走系統網路送出 `http://` 請求，
+  而是直接拋出 `DomainError.insecureTransportRefused`。只有 `https://` 的 Daemon 位址（由 TLS 驗證伺服器身分）才可走系統網路。
+  原因：請求帶有 Access / Refresh Token、配對碼與終端機輸入輸出；`100.64.0.0/10` 同時也是電信業者 CGNAT 位址區段，
+  在行動網路或飯店 Wi-Fi 上可能屬於陌生人。App 無法可靠地確認系統路由就是 Tailscale VPN（任何 VPN 都是 `utun` 介面），
+  因此「另外安裝的 Tailscale App（系統 VPN）+ `http://` 位址」不再支援。
 
 ### 啟用 TailscaleKit（一次性）
 
@@ -47,7 +52,7 @@ Scripts/build-libtailscale-xcframework.sh   # 需要 Go 與 Xcode 16.1+
 
 產物安裝於 `Packages/CajexKit/Frameworks/TailscaleKit.xcframework`（已在 `.gitignore`）。`Package.swift` 偵測到它就自動以
 iOS 專用 `binaryTarget` 連結進 `CajexInfrastructure`，`#if canImport(TailscaleKit)` 即啟用內嵌節點；Domain / Application / Features 完全不需修改。
-沒有這個檔案時套件仍可編譯與測試（macOS `swift test`），節點會回報 `failed`，`DaemonProxy` 改走系統網路（例如裝置上原本就開著的 Tailscale App）。
+沒有這個檔案時套件仍可編譯與測試（macOS `swift test`），節點會回報 `failed`，`DaemonProxy` 會拒絕所有非 HTTPS 的請求。
 
 ## 快速開始
 

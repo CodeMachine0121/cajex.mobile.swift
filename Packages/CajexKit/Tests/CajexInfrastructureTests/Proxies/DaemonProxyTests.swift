@@ -15,11 +15,12 @@ struct DaemonProxyTests {
         let host = "stub-\(UUID().uuidString.lowercased()).test"
         MockURLProtocol.register(host: host, stub: stub)
         let endpoint = try DaemonEndpointVo(rawInput: "http://\(host):41643")
-        let session = MockURLProtocol.makeSession()
+        // The embedded node is running: every request goes through the tailnet session.
+        let tailnet = MockURLProtocol.makeSession(route: "tailnet")
         return Fixture(
             host: host,
             endpoint: endpoint,
-            proxy: DaemonProxy(session: session, streamSession: session)
+            proxy: DaemonProxy(tailnetSession: { _, _ in tailnet })
         )
     }
 
@@ -130,20 +131,121 @@ struct DaemonProxyTests {
         }
     }
 
-    @Test("內嵌 Tailscale 無法提供連線時，改用直連 Session 仍可呼叫 Daemon")
-    func fallsBackToDirectSession() async throws {
+    // MARK: - Transport routing (fail closed)
+
+    struct RoutingScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let scheme: String
+        let isTailnetAvailable: Bool
+        /// nil means the request must be refused before reaching the network.
+        let expectedRoute: String?
+    }
+
+    static let routingScenarios: [RoutingScenario] = [
+        .init(testDescription: "節點執行中（http）：走 tailnet Session", scheme: "http", isTailnetAvailable: true, expectedRoute: "tailnet"),
+        .init(testDescription: "節點執行中（https）：仍優先走 tailnet Session", scheme: "https", isTailnetAvailable: true, expectedRoute: "tailnet"),
+        .init(testDescription: "節點未執行且為 http：拒絕送出，不碰網路", scheme: "http", isTailnetAvailable: false, expectedRoute: nil),
+        .init(testDescription: "節點未執行但為 https：由 TLS 保護，可走系統網路", scheme: "https", isTailnetAvailable: false, expectedRoute: "system"),
+    ]
+
+    private func makeRoutingFixture(scenario: RoutingScenario, stub: MockURLProtocol.Stub) throws -> Fixture {
+        let host = "stub-\(UUID().uuidString.lowercased()).test"
+        MockURLProtocol.register(host: host, stub: stub)
+        let tailnet = MockURLProtocol.makeSession(route: "tailnet")
+        let system = MockURLProtocol.makeSession(route: "system")
+        let isTailnetAvailable = scenario.isTailnetAvailable
+        let proxy = DaemonProxy(
+            tailnetSession: { _, _ in isTailnetAvailable ? tailnet : nil },
+            session: system,
+            streamSession: system
+        )
+        return Fixture(
+            host: host,
+            endpoint: try DaemonEndpointVo(rawInput: "\(scenario.scheme)://\(host):41643"),
+            proxy: proxy
+        )
+    }
+
+    @Test("Unary 請求（含 Token 與配對碼）：只走 tailnet 或 TLS，否則拒絕送出", arguments: routingScenarios)
+    func unaryRouting(scenario: RoutingScenario) async throws {
+        let body = #"{"device":{"deviceId":"d"},"accessToken":"at","refreshToken":"rt"}"#
+        let fixture = try makeRoutingFixture(scenario: scenario, stub: jsonStub(200, body))
+
+        let pair = {
+            _ = try await fixture.proxy.pairDevice(
+                endpoint: fixture.endpoint, code: "123-456", deviceName: "iPhone", devicePlatform: "ios"
+            )
+        }
+        let refresh = {
+            _ = try await fixture.proxy.refreshDeviceToken(endpoint: fixture.endpoint, refreshToken: "rt-secret")
+        }
+        let authorized = {
+            _ = try await fixture.proxy.listProjects(endpoint: fixture.endpoint, accessToken: "at-secret")
+        }
+
+        if let expectedRoute = scenario.expectedRoute {
+            try await pair()
+            try await refresh()
+            try await authorized()
+            let routes = MockURLProtocol.recordedRequests(host: fixture.host).map(\.route)
+            #expect(routes == [expectedRoute, expectedRoute, expectedRoute])
+        } else {
+            for operation in [pair, refresh, authorized] {
+                await #expect {
+                    try await operation()
+                } throws: { error in
+                    guard case DomainError.insecureTransportRefused = error else { return false }
+                    return true
+                }
+            }
+            #expect(MockURLProtocol.recordedRequests(host: fixture.host).isEmpty)
+        }
+    }
+
+    @Test("終端機串流：只走 tailnet 或 TLS，否則拒絕連線", arguments: routingScenarios)
+    func streamRouting(scenario: RoutingScenario) async throws {
+        let codec = ConnectEnvelopeCodec()
+        let body = codec.encodeFrame(payload: Data(#"{"data":"aGk="}"#.utf8))
+            + codec.encodeFrame(payload: Data("{}".utf8), flags: codec.endStreamFlag)
+        let fixture = try makeRoutingFixture(scenario: scenario, stub: .response(statusCode: 200, body: body))
+        let stream = fixture.proxy.streamAgentOutput(endpoint: fixture.endpoint, accessToken: "at-secret", agentId: "agent-1")
+
+        if let expectedRoute = scenario.expectedRoute {
+            var received = Data()
+            for try await chunk in stream {
+                received.append(chunk)
+            }
+            #expect(received == Data("hi".utf8))
+            #expect(MockURLProtocol.recordedRequests(host: fixture.host).map(\.route) == [expectedRoute])
+        } else {
+            await #expect {
+                for try await _ in stream {}
+            } throws: { error in
+                guard case DomainError.insecureTransportRefused = error else { return false }
+                return true
+            }
+            #expect(MockURLProtocol.recordedRequests(host: fixture.host).isEmpty)
+        }
+    }
+
+    @Test("內嵌節點未連結 TailscaleKit 時（真實 TailscaleNodeProxy），http 請求一律拒絕")
+    func realNodeWithoutTailnetRefusesCleartext() async throws {
         let host = "stub-\(UUID().uuidString.lowercased()).test"
         MockURLProtocol.register(host: host, stub: jsonStub(200, #"{"status":"SERVING_STATUS_SERVING","version":"1.0.0","processId":1}"#))
         let node = TailscaleNodeProxy(
             stateDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("tailscale_state_\(UUID().uuidString)"),
             hostname: "cajex-ios"
         )
-        let session = MockURLProtocol.makeSession()
-        let proxy = DaemonProxy(tailscaleNodeProxy: node, session: session, streamSession: session)
+        let system = MockURLProtocol.makeSession(route: "system")
+        let proxy = DaemonProxy(tailscaleNodeProxy: node, session: system, streamSession: system)
 
-        let health = try await proxy.checkHealth(endpoint: DaemonEndpointVo(rawInput: "http://\(host):41643"))
-
-        #expect(health.serving)
+        await #expect {
+            _ = try await proxy.checkHealth(endpoint: DaemonEndpointVo(rawInput: "http://\(host):41643"))
+        } throws: { error in
+            guard case DomainError.insecureTransportRefused = error else { return false }
+            return true
+        }
+        #expect(MockURLProtocol.recordedRequests(host: host).isEmpty)
     }
 
     struct RawStreamScenario: Sendable, CustomTestStringConvertible {

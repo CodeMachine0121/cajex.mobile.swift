@@ -3,6 +3,8 @@ import Foundation
 /// Typed domain errors crossing infrastructure -> application -> features without leaking transport details.
 public enum DomainError: Error, Equatable, Sendable {
     case tailscaleUnavailable(String)
+    /// A request would have left the phone in cleartext outside the tailnet, so it was never sent.
+    case insecureTransportRefused(String)
     case invalidEndpoint(String)
     case invalidPairingPayload(String)
     case invalidArgument(String)
@@ -20,6 +22,8 @@ public enum DomainError: Error, Equatable, Sendable {
         switch self {
         case .tailscaleUnavailable(let detail):
             return "Tailscale 網路未就緒或無法連上 Daemon：\(detail)"
+        case .insecureTransportRefused(let detail):
+            return "為保護裝置憑證與終端機內容，已拒絕在 Tailscale 網路之外以明文連線至 Daemon：\(detail)"
         case .invalidEndpoint(let detail):
             return "Daemon 位址格式無效：\(detail)"
         case .invalidPairingPayload(let detail):

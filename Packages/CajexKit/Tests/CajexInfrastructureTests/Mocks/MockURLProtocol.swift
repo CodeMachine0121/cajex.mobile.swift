@@ -10,6 +10,8 @@ final class MockURLProtocol: URLProtocol {
     }
 
     struct RecordedRequest: Sendable {
+        /// Label of the session that carried the request (see `makeSession(route:)`).
+        let route: String?
         let path: String
         let authorization: String?
         let body: Data?
@@ -19,6 +21,8 @@ final class MockURLProtocol: URLProtocol {
         var stubs: [String: Stub] = [:]
         var requests: [String: [RecordedRequest]] = [:]
     }
+
+    private static let routeHeader = "X-Test-Route"
 
     private static let registry = OSAllocatedUnfairLock(initialState: Registry())
 
@@ -30,9 +34,11 @@ final class MockURLProtocol: URLProtocol {
         registry.withLock { $0.requests[host] ?? [] }
     }
 
-    static func makeSession() -> URLSession {
+    /// `route` is sent as a header so a test can tell which session (tailnet / system network) carried a request.
+    static func makeSession(route: String) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
+        configuration.httpAdditionalHeaders = [routeHeader: route]
         return URLSession(configuration: configuration)
     }
 
@@ -46,6 +52,7 @@ final class MockURLProtocol: URLProtocol {
             return
         }
         let recorded = RecordedRequest(
+            route: request.value(forHTTPHeaderField: Self.routeHeader),
             path: url.path,
             authorization: request.value(forHTTPHeaderField: "Authorization"),
             body: request.httpBody ?? request.httpBodyStream.map { stream in

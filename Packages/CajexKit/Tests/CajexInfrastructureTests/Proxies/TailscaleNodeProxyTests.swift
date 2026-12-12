@@ -12,7 +12,7 @@ struct TailscaleNodeProxyTests {
         )
     }
 
-    @Test("macOS 主機測試環境未內嵌 TailscaleKit 時，節點回報失敗並讓呼叫端改用系統網路")
+    @Test("macOS 主機測試環境未內嵌 TailscaleKit 時，節點回報失敗且不提供 tailnet 連線")
     func withoutTailscaleKitReportsFailure() async {
         let proxy = makeProxy()
 

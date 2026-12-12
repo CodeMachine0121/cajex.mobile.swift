@@ -2,19 +2,48 @@ import Foundation
 import CajexDomain
 
 /// Connect-RPC (JSON + Connect Server Streaming) proxy communicating with the Cajex Daemon.
-/// When the embedded Tailscale node is running, every request is routed through its loopback SOCKS session,
-/// so the Daemon is reachable without the separate Tailscale iOS app; otherwise it falls back to a direct session.
+///
+/// Every request is routed through the embedded Tailscale node's loopback SOCKS session when the node is running.
+/// When it is not (not logged in, failed, or TailscaleKit not linked) the proxy fails closed: the system network is
+/// used only for endpoints that `DaemonTransportPolicyDomain` accepts (HTTPS), and any other request is refused with
+/// `DomainError.insecureTransportRefused` before it is sent, so tokens, pairing codes and terminal I/O never leave
+/// the phone in cleartext outside the tailnet.
 public final class DaemonProxy: IDaemonProxy, Sendable {
-    private let directSession: URLSession
-    private let directStreamSession: URLSession
-    private let tailscaleNodeProxy: TailscaleNodeProxy?
+    /// Builds a `URLSession` routed through the tailnet, or returns nil when no tailnet path is available.
+    public typealias TailnetSessionFactory = @Sendable (
+        _ requestTimeout: TimeInterval,
+        _ resourceTimeout: TimeInterval
+    ) async -> URLSession?
+
+    private let systemNetworkSession: URLSession
+    private let systemNetworkStreamSession: URLSession
+    private let tailnetSession: TailnetSessionFactory
     private let envelopeCodec: ConnectEnvelopeCodec
     private let requestTimeout: TimeInterval
     private let streamRequestTimeout: TimeInterval = 300
     private let streamResourceTimeout: TimeInterval = 3600
 
+    public convenience init(
+        tailscaleNodeProxy: TailscaleNodeProxy?,
+        session: URLSession? = nil,
+        streamSession: URLSession? = nil,
+        requestTimeout: TimeInterval = 15
+    ) {
+        self.init(
+            tailnetSession: { requestTimeout, resourceTimeout in
+                await tailscaleNodeProxy?.makeSession(requestTimeout: requestTimeout, resourceTimeout: resourceTimeout)
+            },
+            session: session,
+            streamSession: streamSession,
+            requestTimeout: requestTimeout
+        )
+    }
+
+    /// - Parameters:
+    ///   - tailnetSession: source of tailnet-routed sessions; every request asks it first.
+    ///   - session / streamSession: system-network sessions, used only when the transport policy allows it.
     public init(
-        tailscaleNodeProxy: TailscaleNodeProxy? = nil,
+        tailnetSession: @escaping TailnetSessionFactory,
         session: URLSession? = nil,
         streamSession: URLSession? = nil,
         requestTimeout: TimeInterval = 15
@@ -23,15 +52,15 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         config.timeoutIntervalForRequest = requestTimeout
         config.timeoutIntervalForResource = requestTimeout * 2
         config.waitsForConnectivity = false
-        self.directSession = session ?? URLSession(configuration: config)
+        self.systemNetworkSession = session ?? URLSession(configuration: config)
 
         let streamConfig = URLSessionConfiguration.ephemeral
         streamConfig.timeoutIntervalForRequest = 300
         streamConfig.timeoutIntervalForResource = 3600
         streamConfig.waitsForConnectivity = false
-        self.directStreamSession = streamSession ?? URLSession(configuration: streamConfig)
+        self.systemNetworkStreamSession = streamSession ?? URLSession(configuration: streamConfig)
 
-        self.tailscaleNodeProxy = tailscaleNodeProxy
+        self.tailnetSession = tailnetSession
         self.envelopeCodec = ConnectEnvelopeCodec()
         self.requestTimeout = requestTimeout
     }
@@ -313,10 +342,6 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         accessToken: String,
         agentId: String
     ) -> AsyncThrowingStream<Data, Error> {
-        let directStreamSession = self.directStreamSession
-        let tailscaleNodeProxy = self.tailscaleNodeProxy
-        let streamRequestTimeout = self.streamRequestTimeout
-        let streamResourceTimeout = self.streamResourceTimeout
         let codec = self.envelopeCodec
 
         return AsyncThrowingStream { continuation in
@@ -331,11 +356,12 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                     let bodyJSON = try JSONEncoder().encode(AgentIdRequestWire(agentId: agentId))
                     request.httpBody = codec.encodeFrame(payload: bodyJSON)
 
-                    let tailscaleSession = await tailscaleNodeProxy?.makeSession(
-                        requestTimeout: streamRequestTimeout,
-                        resourceTimeout: streamResourceTimeout
+                    let streamSession = try await self.trustedSession(
+                        for: endpoint,
+                        requestTimeout: self.streamRequestTimeout,
+                        resourceTimeout: self.streamResourceTimeout,
+                        systemNetworkSession: self.systemNetworkStreamSession
                     )
-                    let streamSession = tailscaleSession ?? directStreamSession
                     let (bytes, response) = try await streamSession.bytes(for: request)
                     guard let httpResponse = response as? HTTPURLResponse else {
                         throw DomainError.tailscaleUnavailable("未收到有效 HTTP 回應")
@@ -471,10 +497,16 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         }
         request.httpBody = try JSONEncoder().encode(body)
 
+        // Resolved before the transport `do` so a refusal surfaces as-is instead of being remapped.
+        let session = try await trustedSession(
+            for: endpoint,
+            requestTimeout: requestTimeout,
+            resourceTimeout: requestTimeout * 2,
+            systemNetworkSession: systemNetworkSession
+        )
         let data: Data
         let response: URLResponse
         do {
-            let session = await activeSession()
             (data, response) = try await session.data(for: request)
         } catch {
             if error is CancellationError {
@@ -516,12 +548,20 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         }
     }
 
-    private func activeSession() async -> URLSession {
-        let tailscaleSession = await tailscaleNodeProxy?.makeSession(
-            requestTimeout: requestTimeout,
-            resourceTimeout: requestTimeout * 2
-        )
-        return tailscaleSession ?? directSession
+    /// The tailnet session when one is available; otherwise the system-network session, but only if the transport
+    /// policy accepts the endpoint. Never falls back silently: an unsafe request is refused before it is built into
+    /// a network call.
+    private func trustedSession(
+        for endpoint: DaemonEndpointVo,
+        requestTimeout: TimeInterval,
+        resourceTimeout: TimeInterval,
+        systemNetworkSession: URLSession
+    ) async throws -> URLSession {
+        if let tailnet = await tailnetSession(requestTimeout, resourceTimeout) {
+            return tailnet
+        }
+        try DaemonTransportPolicyDomain(endpoint: endpoint).authorizeSystemNetworkRoute()
+        return systemNetworkSession
     }
 
     private func mapConnectError(code: String, message: String, procedure: String = "") -> DomainError {
