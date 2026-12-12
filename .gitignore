@@ -2,7 +2,10 @@
 .build/
 .swiftpm/
 DerivedData/
+xcuserdata/
 *.xcuserdata
+*.xcuserstate
+*.xcodeproj/project.xcworkspace/
 *.xcscmblueprint
 *.xccheckout
 *.moved-aside
