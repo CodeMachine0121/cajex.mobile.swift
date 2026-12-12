@@ -64,6 +64,7 @@ cajex remote pair
 1. 使用 Xcode 開啟 `App/CajexMobile.xcodeproj`。
 2. 在 Signing & Capabilities 設定您的 Apple Development Team。
 3. 先執行 `Scripts/build-libtailscale-xcframework.sh` 取得 `TailscaleKit.xcframework`（見上節）。
+   Agent 終端機畫面使用 SwiftTerm（含 Metal shader），Xcode 需安裝 Metal Toolchain 元件：`xcodebuild -downloadComponent MetalToolchain`（只需一次）。
 4. 建置並執行於 iPhone 實機或 Simulator，進入「連線」頁點選 **+ 新增連線**：先「登入 Tailscale 網路」，再輸入主機 Tailscale 位址與 6 位數配對碼（`NNN-NNN`，亦接受 8 碼）或掃描 QR 碼。
 5. 「連線」頁可同時保存多台主機（Keychain），點選即可切換使用中主機，左滑刪除會先撤銷此裝置再清除 Keychain 憑證。
 

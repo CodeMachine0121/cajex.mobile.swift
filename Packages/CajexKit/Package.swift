@@ -32,6 +32,10 @@ let package = Package(
         .library(name: "CajexInfrastructure", targets: ["CajexInfrastructure"]),
         .library(name: "CajexFeatures", targets: ["CajexFeatures"]),
     ],
+    dependencies: [
+        // Terminal emulator (MIT) rendering the Agent PTY on the agent screen; linked into CajexFeatures only.
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", .upToNextMinor(from: "1.18.0")),
+    ],
     targets: [
         // Pure Swift domain core: zero SwiftUI, UIKit, Network, or Security dependencies.
         .target(
@@ -54,7 +58,11 @@ let package = Package(
         // SwiftUI screens and @Observable view models: never imports CajexInfrastructure.
         .target(
             name: "CajexFeatures",
-            dependencies: ["CajexDomain", "CajexApplication"],
+            dependencies: [
+                "CajexDomain",
+                "CajexApplication",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
