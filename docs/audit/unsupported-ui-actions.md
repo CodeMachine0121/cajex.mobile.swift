@@ -11,26 +11,47 @@ Verdicts:
   hard-coded input pretending to be a feature, or shows placeholder data.
 - **OUT OF SCOPE**: mutates state from a screen that is meant to be read-only.
 - **OK**: backed by a real daemon RPC (or is purely local UI) and does what the label says.
-- **DECISION**: backed, but whether the product should offer it is a product call; left unchanged (see below).
+- **DECISION**: backed, but whether the product should offer it was a product call. All three are now decided
+  (see "Product decisions").
 
 ## Summary
 
 | Verdict | Inventory rows |
 | :--- | :--- |
-| OK | 67 |
-| UNBACKED | 2 (the Agent detail input field / send button, and its quick keys, only while the agent is `queued`) |
+| OK | 71 (includes the two Viewed toggles and the remaining Enter / Ctrl+C quick keys, decided below, and the new "已結束 (N)" row) |
+| UNBACKED | 2 (the Agent detail input field / send button, and its quick keys, only while the agent is `queued`; fixed) |
 | OUT OF SCOPE | 0 (merge / remove worktree were already removed on `main`) |
-| DECISION | 3 (Viewed toggle in the file list, Viewed toggle in the diff toolbar, the five Agent quick keys) |
+| DECISION | 0 (all three decided: see "Product decisions") |
 
 A row can group closely related controls (for example the 2-step confirmation buttons, or the fields of one form).
-The Agent detail input and quick keys appear twice: UNBACKED while the agent is queued, and OK or DECISION in
-every other state.
+The Agent detail input and quick keys appear twice: UNBACKED while the agent is queued, and OK in every
+other state.
 
 Fixed: the Agent detail screen no longer shows the input field, send button and quick keys for a queued agent.
 `AgentStatusVo.acceptsInput` is true for `starting`, `running` and `frozen`. No use case, proxy method or wire type
 became dead, because `SendInput` is still used for the other states.
 
-Verification: `swift test` in `Packages/CajexKit` passed (111 tests in 22 suites). `xcodebuild -scheme CajexMobile
+Follow-up changes after the product decisions (commits `bacabe5`, `f3c35a1`, `41c1fc3`):
+
+- Agent detail quick keys: "✓ Approve (y)", "✕ Reject (n)" and "⏹ Stop" removed. "Enter ↵" and "Ctrl+C" stay. The
+  toolbar "停止" stays. No method became dead: `sendTextInput(overrideText:appendNewline:)` is still used by Enter.
+- Start Agent on a closed project: "啟動新 Agent（project）" in the Agents tab and "啟動 Agent" in the command sheet
+  are not shown when the active project is not open (no disabled button). The rule is
+  `AgentsViewModel.canStartAgent(in:)` (`project.isOpen`). These are the only two entry points; the project menus
+  (Projects tab, project switcher) never offered Start Agent.
+- Agent list shows only active agents: every status except `exited` (`starting`, `running`, `queued`, `frozen`, and
+  `unknown`, so an agent the app cannot classify is never hidden). Exited agents sit in a collapsed "已結束 (N)" row at
+  the bottom of the list; tapping it expands them. The filter pills are now "全部 / 執行中 / 排隊中", all scoped to
+  active agents. Rule: `AgentStatusVo.isEnded` and `AgentListFilterVo` in `CajexDomain`;
+  `AgentsViewModel.activeAgents(matching:)` and `endedAgents`. The Agents tab is the only agent list in the app (the
+  workspace board hosts it as its first tab); the tab badge uses the same `.running` filter.
+
+Verification after the follow-up: `swift test` passed (114 tests in 24 suites, including the new
+`AgentListFilterVo` and `AgentsViewModel` suites). `xcodebuild -project App/CajexMobile.xcodeproj -scheme CajexMobile
+-destination 'generic/platform=iOS Simulator' build` succeeded. None of the screens were exercised on a simulator or
+a live daemon.
+
+Verification of the queued-agent fix: `swift test` in `Packages/CajexKit` passed (111 tests in 22 suites). `xcodebuild -scheme CajexMobile
 -destination 'generic/platform=iOS Simulator' build` succeeded. The queued-state UI was not exercised on a simulator
 or a live daemon.
 
@@ -110,7 +131,7 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 | Control | File:line | Verdict | Evidence | Fix applied |
 | :--- | :--- | :--- | :--- | :--- |
 | Search field | `QuickCommandSheet.swift:46` | OK | Local filter | — |
-| "啟動 Agent" | `QuickCommandSheet.swift:120` | OK | Opens Start Agent sheet → `StartAgent` | — |
+| "啟動 Agent" | `QuickCommandSheet.swift:120` | OK | Opens Start Agent sheet → `StartAgent` | Hidden when the active project is not open (decision 3) |
 | "凍結專案" / "解除凍結專案" | `QuickCommandSheet.swift:121` | OK | `FreezeProjects` / `ThawProjects` (one project) | — |
 | "切換專案" / "前往 Review" / "切換主機" / "回到主機列表" | `QuickCommandSheet.swift:128-134` | OK | Local navigation | — |
 | "重新同步" | `QuickCommandSheet.swift:130` | OK | `ListProjects`, `ListAgents`, `ListWorktrees`, `ListChanges` | — |
@@ -145,8 +166,9 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 
 | Control | File:line | Verdict | Evidence | Fix applied |
 | :--- | :--- | :--- | :--- | :--- |
-| Filter pills | `AgentsListView.swift:147` | OK | Local filter | — |
-| "啟動新 Agent（project）" | `AgentsListView.swift:47` | OK | Opens Start Agent sheet | — |
+| Filter pills | `AgentsListView.swift:147` | OK | Local filter | "已結束" pill removed; pills cover active agents only (decision 4) |
+| "已結束 (N)" row | added in `41c1fc3` | OK | Local; expands the exited agents | New (decision 4) |
+| "啟動新 Agent（project）" | `AgentsListView.swift:47` | OK | Opens Start Agent sheet | Hidden when the project is not open (decision 3) |
 | Agent card / "檢視串流 ›" | `AgentsListView.swift:197`, `:274` | OK | Push detail (`GetAgent`, `StreamOutput`) | — |
 | Card "停止" + context menu "停止 Agent" + confirm | `AgentsListView.swift:261`, `:89`, `:129` | OK | `StopAgent`; also dequeues a queued agent (`internal/agent/stop_usecase.go:43`) | — |
 | Pull to refresh | `AgentsListView.swift:104` | OK | `ListAgents` | — |
@@ -164,7 +186,7 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 | Input field submit / send ↑ — **while the agent is `queued`** | `AgentDetailView.swift:224`, `:230` (dock gated by `isLive` at `:45`) | UNBACKED (in that state) | `isLive` includes `queued`, but a queued agent has no process: `SendInput` always returns `ErrAgentNotRunning` (`internal/agent/terminal_usecase.go:6-13`; queued agents are never in `running`) | Dock hidden for queued agents (`AgentStatusVo.acceptsInput`); shows "Agent 排隊中 · 啟動後即可輸入". Stop stays in the toolbar |
 | Quick keys — **while the agent is `queued`** | `AgentDetailView.swift:154-197` | UNBACKED (in that state) | Same: every keystroke is rejected | Hidden with the dock (labels and behavior unchanged for other states) |
 | Input field submit / send ↑ (starting, running, frozen) | `AgentDetailView.swift:224`, `:230` | OK | `AgentService/SendInput` writes to the agent PTY | — |
-| Quick keys "✓ Approve (y)", "✕ Reject (n)", "Enter ↵", "Ctrl+C", "⏹ Stop" | `AgentDetailView.swift:154`, `:163`, `:172`, `:181`, `:190` | DECISION | See "Needs product decision" | Not changed |
+| Quick keys "✓ Approve (y)", "✕ Reject (n)", "Enter ↵", "Ctrl+C", "⏹ Stop" | `AgentDetailView.swift:154`, `:163`, `:172`, `:181`, `:190` | OK (decided) | See "Product decisions" | Approve, Reject and Stop removed; Enter and Ctrl+C kept |
 | Output toolbar: wrap, A−, A+; "最新輸出" | `AgentDetailView.swift:388`, `:395`, `:403`, `:360` | OK | Local view settings | — |
 
 ### Review — `Changes/ChangesSummaryView.swift`, `Changes/FileDiffView.swift`
@@ -175,9 +197,9 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 | "全部" / "僅未閱" filter | `ChangesSummaryView.swift:170` | OK | Local filter | — |
 | Pull to refresh / "重新載入" | `ChangesSummaryView.swift:76`, `:242` | OK | `ListWorktrees`, `ListChanges` | — |
 | File row (push diff) | `ChangesSummaryView.swift:278` | OK | `GetFileChange` | — |
-| Viewed ✓ toggle (list) | `ChangesSummaryView.swift:324` | DECISION | See "Needs product decision" | Not changed |
+| Viewed ✓ toggle (list) | `ChangesSummaryView.swift:324` | OK (decided) | See "Product decisions" | Kept as is |
 | Display menu: wrap, A+, A−, reset | `FileDiffView.swift:43-67` | OK | Local view settings | — |
-| Viewed toggle (toolbar) | `FileDiffView.swift:76` | DECISION | See "Needs product decision" | Not changed |
+| Viewed toggle (toolbar) | `FileDiffView.swift:76` | OK (decided) | See "Product decisions" | Kept as is |
 | "仍要載入完整 Diff" | `FileDiffView.swift:163` | OK | `GetFileChange` with `include_large`; daemon withholds files over 5000 lines (`internal/change/domain.go:21`) | — |
 | "上一個檔案" / "下一個檔案" | `FileDiffView.swift:323`, `:340` | OK | Local navigation | — |
 
@@ -186,7 +208,20 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 No interactive controls. `MainTabView` only reacts to `scenePhase` and connection status; `CajexMobileApp` and
 `AppCompositionRoot` only compose.
 
-## Needs product decision (not changed)
+## Product decisions
+
+Decided after the audit:
+
+1. **Viewed / Unviewed toggle: keep as is.** "Read-only" for Review means "never changes the repository"; the
+   reviewer's viewed bookkeeping is allowed.
+2. **Agent detail quick keys: remove "✓ Approve (y)", "✕ Reject (n)" and the duplicate "⏹ Stop".** Keep "Enter ↵"
+   and "Ctrl+C". The toolbar "停止" stays.
+3. **Start Agent on a closed project: remove the entry** (not a disabled button) while the project is closed; keep it
+   for open projects. Supersedes the "disable with a hint" suggestion under Observations.
+4. **Agent list shows only active agents by default** (every status except `exited`), with a collapsed
+   "已結束 (N)" row to see ended agents.
+
+The analysis that led to decisions 1 and 2 follows, kept for reference.
 
 1. **Viewed / Unviewed toggle on the Review screens** (`ChangesSummaryView.swift:324`, `FileDiffView.swift:76`).
    Calls `ChangeService/MarkViewed` / `UnmarkViewed`, which are real and remote-allowed. They write only the
@@ -207,7 +242,7 @@ No interactive controls. `MainTabView` only reacts to `scenePhase` and connectio
 
 ## Observations (not changed)
 
-- **Start Agent on a closed project.** "啟動新 Agent" (`AgentsListView.swift:47`) and the "啟動 Agent" command
+- **Start Agent on a closed project** (resolved by decision 3). "啟動新 Agent" (`AgentsListView.swift:47`) and the "啟動 Agent" command
   (`QuickCommandSheet.swift:120`) are offered for any selected project. The daemon refuses `StartAgent` for a project
   that is not open (`ErrProjectNotOpen`, FailedPrecondition, `internal/agent/usecase.go:132`). The user sees the
   error and can open the project from the Projects tab, so this is a state-gating gap, not a missing feature.
