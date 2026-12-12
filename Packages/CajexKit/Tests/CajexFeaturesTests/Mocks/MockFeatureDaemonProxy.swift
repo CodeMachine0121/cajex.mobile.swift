@@ -16,6 +16,7 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
         var startedAgentInputs: [StartAgentInputDto] = []
         var startAgentResult: Result<AgentDto, DomainError>?
         var streamedOutputChunks: [String] = []
+        var agentListSnapshot = AgentListSnapshotDto(agents: [], frozenProjectIds: [])
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -87,7 +88,7 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
     func unmarkViewed(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, worktreeId: String, path: String) async throws {}
 
     func listAgents(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> AgentListSnapshotDto {
-        AgentListSnapshotDto(agents: [], frozenProjectIds: [])
+        state.withLock { $0.agentListSnapshot }
     }
 
     func getAgent(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) async throws -> AgentDto {

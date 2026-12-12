@@ -329,7 +329,7 @@ public struct DaemonWorkspaceView: View {
     }
 
     private var runningAgentsCount: Int {
-        agentsViewModel.agents.filter { $0.status == .running || $0.status == .starting }.count
+        agentsViewModel.activeAgents(matching: .running).count
     }
 
     private func resetNavigationPaths() {

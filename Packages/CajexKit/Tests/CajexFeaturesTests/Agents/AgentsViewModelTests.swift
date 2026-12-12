@@ -68,4 +68,66 @@ struct AgentsViewModelTests {
         let viewModel = await makeViewModel()
         #expect(viewModel.canStartAgent(in: scenario.project) == scenario.expected)
     }
+
+    struct ListScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let statuses: [AgentStatusVo]
+        let filter: AgentListFilterVo
+        let expectedActiveIds: [String]
+        let expectedEndedIds: [String]
+    }
+
+    nonisolated static let listScenarios: [ListScenario] = [
+        .init(
+            testDescription: "預設（全部）只列進行中的 Agent，已結束的另放",
+            statuses: [.running, .exited, .queued, .frozen, .starting, .exited],
+            filter: .all,
+            expectedActiveIds: ["a0", "a2", "a3", "a4"],
+            expectedEndedIds: ["a1", "a5"]
+        ),
+        .init(
+            testDescription: "執行中篩選：只列執行中與啟動中",
+            statuses: [.running, .exited, .queued, .starting],
+            filter: .running,
+            expectedActiveIds: ["a0", "a3"],
+            expectedEndedIds: ["a1"]
+        ),
+        .init(
+            testDescription: "排隊中篩選：只列排隊中與已凍結",
+            statuses: [.queued, .frozen, .running, .exited],
+            filter: .queued,
+            expectedActiveIds: ["a0", "a1"],
+            expectedEndedIds: ["a3"]
+        ),
+        .init(
+            testDescription: "全部都已結束時，進行中清單為空",
+            statuses: [.exited, .exited],
+            filter: .all,
+            expectedActiveIds: [],
+            expectedEndedIds: ["a0", "a1"]
+        ),
+        .init(
+            testDescription: "未知狀態不被隱藏",
+            statuses: [.unknown],
+            filter: .all,
+            expectedActiveIds: ["a0"],
+            expectedEndedIds: []
+        ),
+    ]
+
+    @Test("Agent 清單預設只顯示進行中的 Agent，已結束的分開列出", arguments: listScenarios)
+    func partitionsActiveAndEnded(scenario: ListScenario) async {
+        let agents = scenario.statuses.enumerated().map { index, status in
+            AgentDto(agentId: "a\(index)", projectId: "p1", name: "a\(index)", workingDirectory: "/tmp", program: "codex", status: status)
+        }
+        let daemon = MockFeatureDaemonProxy {
+            $0.agentListSnapshot = AgentListSnapshotDto(agents: agents, frozenProjectIds: [])
+        }
+        let viewModel = await makeViewModel(daemon: daemon)
+
+        await viewModel.reload()
+
+        #expect(viewModel.activeAgents(matching: scenario.filter).map(\.agentId) == scenario.expectedActiveIds)
+        #expect(viewModel.endedAgents.map(\.agentId) == scenario.expectedEndedIds)
+    }
 }

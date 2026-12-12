@@ -4,21 +4,13 @@ import CajexDomain
 /// Tab 1 — Agents list with status filter pills, styled Agent cards, Start New Agent sheet,
 /// and live streaming push detail.
 public struct AgentsListView: View {
-    public enum Filter: String, CaseIterable, Identifiable, Sendable {
-        case all = "全部"
-        case running = "執行中"
-        case queued = "排隊中"
-        case exited = "已結束"
-
-        public var id: String { rawValue }
-    }
-
     private let viewModel: AgentsViewModel
     private let connectionViewModel: ConnectionViewModel
     private let scopedProject: ProjectDto?
     private let palette = CajexPalette()
 
-    @State private var filter: Filter = .all
+    @State private var filter: AgentListFilterVo = .all
+    @State private var showingEnded = false
     @State private var showingStartSheet = false
     @State private var pendingStopAgent: AgentDto?
 
@@ -76,7 +68,7 @@ public struct AgentsListView: View {
                         Spacer()
                     }
                     .padding(.vertical, 36)
-                } else if filteredAgents.isEmpty {
+                } else if filteredAgents.isEmpty && viewModel.endedAgents.isEmpty {
                     emptyCard(
                         icon: "cpu",
                         title: filter == .all ? "目前沒有 Agent" : "此分類下沒有 Agent",
@@ -85,6 +77,14 @@ public struct AgentsListView: View {
                             : "可切換篩選條件。專案開啟後才能啟動 Agent。"
                     )
                 } else {
+                    if filteredAgents.isEmpty {
+                        Text(filter == .all ? "沒有進行中的 Agent" : "此分類下沒有 Agent")
+                            .font(.caption)
+                            .foregroundStyle(palette.textMuted)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 20)
+                    }
+
                     LazyVStack(spacing: 10) {
                         ForEach(filteredAgents) { agent in
                             agentCard(agent)
@@ -98,6 +98,10 @@ public struct AgentsListView: View {
                                     }
                                 }
                         }
+                    }
+
+                    if !viewModel.endedAgents.isEmpty {
+                        endedSection
                     }
                 }
             }
@@ -146,12 +150,12 @@ public struct AgentsListView: View {
     private var filterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Filter.allCases) { item in
+                ForEach(AgentListFilterVo.allCases) { item in
                     let isSelected = filter == item
                     Button {
                         filter = item
                     } label: {
-                        Text("\(item.rawValue) (\(count(for: item)))")
+                        Text("\(item.displayLabel) (\(viewModel.activeAgents(matching: item).count))")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(isSelected ? palette.amber : palette.textSecondary)
                             .padding(.horizontal, 12)
@@ -171,29 +175,39 @@ public struct AgentsListView: View {
     }
 
     private var filteredAgents: [AgentDto] {
-        switch filter {
-        case .all:
-            return viewModel.agents
-        case .running:
-            return viewModel.agents.filter { $0.status == .running || $0.status == .starting }
-        case .queued:
-            return viewModel.agents.filter { $0.status == .queued || $0.status == .frozen }
-        case .exited:
-            return viewModel.agents.filter { $0.status == .exited }
-        }
+        viewModel.activeAgents(matching: filter)
     }
 
-    private func count(for item: Filter) -> Int {
-        switch item {
-        case .all:
-            return viewModel.agents.count
-        case .running:
-            return viewModel.agents.filter { $0.status == .running || $0.status == .starting }.count
-        case .queued:
-            return viewModel.agents.filter { $0.status == .queued || $0.status == .frozen }.count
-        case .exited:
-            return viewModel.agents.filter { $0.status == .exited }.count
+    /// Ended agents stay collapsed under one quiet row at the bottom of the list.
+    private var endedSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showingEnded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .rotationEffect(.degrees(showingEnded ? 90 : 0))
+                    Text("已結束 (\(viewModel.endedAgents.count))")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                }
+                .foregroundStyle(palette.textMuted)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showingEnded ? "收合已結束的 Agent" : "顯示已結束的 Agent")
+
+            if showingEnded {
+                LazyVStack(spacing: 10) {
+                    ForEach(viewModel.endedAgents) { agent in
+                        agentCard(agent)
+                    }
+                }
+            }
         }
+        .padding(.top, 4)
     }
 
     private func agentCard(_ agent: AgentDto) -> some View {

@@ -31,6 +31,16 @@ public final class AgentsViewModel {
         frozenProjectIds.contains(projectId)
     }
 
+    /// Active agents that match the filter, in the order the Daemon listed them.
+    public func activeAgents(matching filter: AgentListFilterVo) -> [AgentDto] {
+        agents.filter { filter.includes($0.status) }
+    }
+
+    /// Exited agents, kept out of the default list and shown only on request.
+    public var endedAgents: [AgentDto] {
+        agents.filter { $0.status.isEnded }
+    }
+
     /// The Daemon refuses `StartAgent` for a project that is not open, so a closed project offers no start entry.
     public func canStartAgent(in project: ProjectDto?) -> Bool {
         project?.isOpen == true
