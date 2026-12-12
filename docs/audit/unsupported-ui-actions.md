@@ -1,0 +1,196 @@
+# Audit: UI actions without real backing or outside product scope
+
+Scope: every interactive control in `Packages/CajexKit/Sources/CajexFeatures` and `App/Sources`
+(buttons, menus and `•••` entries, context menus, toolbar items, toggles, pickers, links, text-field submit,
+pull-to-refresh). Each control is traced to the use case → `DaemonProxy` procedure → Go daemon handler
+(sibling repo `cajex`, commit `f90a685`).
+
+Verdicts:
+
+- **UNBACKED**: does nothing, is a stub, calls an RPC that does not exist or cannot do what the label says, sends a
+  hard-coded input pretending to be a feature, or shows placeholder data.
+- **OUT OF SCOPE**: mutates state from a screen that is meant to be read-only.
+- **OK**: backed by a real daemon RPC (or is purely local UI) and does what the label says.
+- **DECISION**: backed, but whether the product should offer it is a product call; left unchanged (see below).
+
+## Daemon RPCs the app calls
+
+All 22 procedures in `DaemonProxy` exist in `proto/cajex/*/v1/*.proto`, have a Connect handler in
+`internal/*/delivery.go`, and are reachable from a paired phone: the three public ones are in
+`remotePublicProcedures` and the rest in `remoteAllowedProcedures` (`cmd/cajex/daemon.go:144-182`). Every other
+daemon procedure fails closed as `PermissionDenied` for remote devices.
+
+| Procedure | Daemon handler | Remote access |
+| :--- | :--- | :--- |
+| `HealthService/Check` | `internal/health/delivery.go:37` | public |
+| `RemoteService/PairDevice` | `internal/remote/delivery.go:80` | public |
+| `RemoteService/RefreshDeviceToken` | `internal/remote/delivery.go:99` | public |
+| `RemoteService/GetRemoteStatus` | `internal/remote/delivery.go:115` | allowed |
+| `RemoteService/RevokePairedDevice` | `internal/remote/delivery.go:168` (self only for remote callers) | allowed |
+| `ProjectService/ListProjects` / `OpenProject` / `CloseProject` | `internal/project/delivery.go:52/74/83` | allowed |
+| `WorktreeService/ListWorktrees` | `internal/worktree/delivery.go:90` | allowed |
+| `ChangeService/ListChanges` / `GetFileChange` | `internal/change/delivery.go:129/146` | allowed |
+| `ChangeService/MarkViewed` / `UnmarkViewed` | `internal/change/delivery.go:193/207` | allowed |
+| `AgentService/ListAgents` / `GetAgent` / `StartAgent` / `StopAgent` | `internal/agent/delivery.go:122/180/95/192` | allowed |
+| `AgentService/SendInput` / `StreamOutput` | `internal/agent/delivery.go:204/230` | allowed |
+| `AgentService/FreezeProjects` / `ThawProjects` | `internal/agent/delivery.go:162/171` (SIGSTOP / SIGCONT the project's agents) | allowed |
+| `DaemonService/StopDaemon` | `internal/daemon/delivery.go:32` | allowed |
+
+No control calls a procedure that is missing, stubbed, or not reachable remotely. The merge / remove-worktree
+controls and their proxy plumbing were already removed on `main` before this audit.
+
+## Control inventory
+
+Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers are from the audited revision.
+
+### Server Hub — `Connection/ConnectionsHomeView.swift`, `Connection/ConnectionRowView.swift`
+
+| Control | File:line | Verdict | Evidence | Fix applied |
+| :--- | :--- | :--- | :--- | :--- |
+| Network status line (opens network sheet) | `ConnectionsHomeView.swift:133` | OK | Local; shows embedded Tailscale node state (`ITailscaleNodeProxy`) and `NWPathMonitor` path | — |
+| Tailscale "登入" | `ConnectionsHomeView.swift:331` | OK | Opens the embedded node's real `authURL` in `ASWebAuthenticationSession` | — |
+| Feedback banner ✕ | `ConnectionsHomeView.swift:360` | OK | Local dismiss | — |
+| Pull to refresh | `ConnectionsHomeView.swift:66` | OK | `evaluateConnection` → `Check`, `RefreshDeviceToken`, `GetRemoteStatus` | — |
+| Server row tap | `ConnectionRowView.swift:17` | OK | Select / reconnect → same RPCs, then enters the workspace | — |
+| ••• "重新檢查" | `ConnectionsHomeView.swift:199` | OK | Same as pull to refresh | — |
+| ••• "設為使用中" | `ConnectionsHomeView.swift:205` | OK | `selectServer` → health + auth checks | — |
+| ••• "中斷連線" | `ConnectionsHomeView.swift:213` | OK | Local session disconnect; credentials kept; label matches | — |
+| ••• "停止 Daemon" + 2-step confirm | `ConnectionsHomeView.swift:219`, `:110`, `:118` | OK | `DaemonService/StopDaemon`, deliberately remote-allowed | — |
+| ••• "解除配對" + confirm | `ConnectionsHomeView.swift:228`, `:95` | OK | `RevokePairedDevice` (self) + Keychain delete | — |
+| "新增主機" | `ConnectionsHomeView.swift:172` | OK | Opens pairing sheet | — |
+| Primary "開啟 {host}" / "重新連線" | `ConnectionsHomeView.swift:240`, `:244` | OK | Enter workspace / `reconnect` | — |
+| Empty state "掃描 QR 碼" / "改用配對碼" | `ConnectionsHomeView.swift:300`, `:306` | OK | Opens pairing sheet in the chosen mode | — |
+
+### Pairing — `Connection/AddConnectionView.swift`, `Connection/QRCodeScannerView.swift`, `Connection/NetworkStatusSheet.swift`
+
+| Control | File:line | Verdict | Evidence | Fix applied |
+| :--- | :--- | :--- | :--- | :--- |
+| Mode picker (QR / code) | `AddConnectionView.swift:39` | OK | Local | — |
+| "關閉" | `AddConnectionView.swift:67` | OK | Local dismiss | — |
+| Tailscale sign-in | `AddConnectionView.swift:82` | OK | Embedded node `authURL` | — |
+| QR scan result | `AddConnectionView.swift:113` | OK | `RemoteService/PairDevice` | — |
+| Endpoint / code / device-name fields, "配對" | `AddConnectionView.swift:182-291` | OK | `RemoteService/PairDevice` | — |
+| Scanner close | `QRCodeScannerView.swift:86` | OK | Local dismiss | — |
+| Network sheet "完成" | `NetworkStatusSheet.swift:39` | OK | Local dismiss | — |
+
+### Workspace shell — `Workspace/DaemonWorkspaceView.swift`, `Connection/ConnectionStatusBanner.swift`
+
+| Control | File:line | Verdict | Evidence | Fix applied |
+| :--- | :--- | :--- | :--- | :--- |
+| Project title (project switcher) | `DaemonWorkspaceView.swift:221` | OK | Local sheet | — |
+| Server line (server switcher) | `DaemonWorkspaceView.swift:244` | OK | Local sheet | — |
+| ⌘ command button | `DaemonWorkspaceView.swift:269` | OK | Opens `QuickCommandSheet` | — |
+| Frozen banner "解除凍結" | `DaemonWorkspaceView.swift:301` | OK | `AgentService/ThawProjects` | — |
+| Status banner "重連" | `ConnectionStatusBanner.swift:38` | OK | `reconnect` | — |
+| Stop-Daemon 2-step confirm | `DaemonWorkspaceView.swift:198`, `:206` | OK | `StopDaemon` | — |
+
+### Command sheet — `Workspace/QuickCommandSheet.swift` (dispatch in `DaemonWorkspaceView.swift:356`)
+
+| Control | File:line | Verdict | Evidence | Fix applied |
+| :--- | :--- | :--- | :--- | :--- |
+| Search field | `QuickCommandSheet.swift:46` | OK | Local filter | — |
+| "啟動 Agent" | `QuickCommandSheet.swift:120` | OK | Opens Start Agent sheet → `StartAgent` | — |
+| "凍結專案" / "解除凍結專案" | `QuickCommandSheet.swift:121` | OK | `FreezeProjects` / `ThawProjects` (one project) | — |
+| "切換專案" / "前往 Review" / "切換主機" / "回到主機列表" | `QuickCommandSheet.swift:128-134` | OK | Local navigation | — |
+| "重新同步" | `QuickCommandSheet.swift:130` | OK | `ListProjects`, `ListAgents`, `ListWorktrees`, `ListChanges` | — |
+| "全部凍結" / "全部解除凍結" | `QuickCommandSheet.swift:131-132` | OK | `FreezeProjects` / `ThawProjects` with `all` | — |
+| "中斷連線" | `QuickCommandSheet.swift:135` | OK | Local disconnect | — |
+| "停止 Daemon" | `QuickCommandSheet.swift:136` | OK | `StopDaemon` after 2-step confirm | — |
+| "完成" | `QuickCommandSheet.swift:88` | OK | Local dismiss | — |
+
+### Switcher sheets — `Workspace/ServerSwitcherSheet.swift`, `Workspace/ProjectSwitcherSheet.swift`
+
+| Control | File:line | Verdict | Evidence | Fix applied |
+| :--- | :--- | :--- | :--- | :--- |
+| Server row | `ServerSwitcherSheet.swift:58` | OK | `selectServer` | — |
+| "新增主機" / "管理主機" / "完成" | `ServerSwitcherSheet.swift:29`, `:31`, `:45` | OK | Local | — |
+| Project search / row select / "完成" | `ProjectSwitcherSheet.swift:24`, `:55`, `:92` | OK | Local | — |
+| Project row ••• (open/close, freeze/thaw) | `ProjectSwitcherSheet.swift:58`, `:67` | OK | Same as Projects tab below | — |
+| Error ✕ | `ProjectSwitcherSheet.swift:108` | OK | Local | — |
+
+### Projects tab — `Projects/ProjectsListView.swift`, `Projects/ProjectRowView.swift`
+
+| Control | File:line | Verdict | Evidence | Fix applied |
+| :--- | :--- | :--- | :--- | :--- |
+| Pull to refresh | `ProjectsListView.swift:47` | OK | `ListProjects`, `ListAgents` | — |
+| Section menu "全部凍結" / "全部解除凍結" | `ProjectsListView.swift:92`, `:97` | OK | `FreezeProjects` / `ThawProjects` with `all` | — |
+| Row tap (select project) | `ProjectRowView.swift:19` | OK | Local selection | — |
+| ••• "開啟專案" / "關閉專案" | `ProjectRowView.swift:53` | OK | `OpenProject` / `CloseProject`; open is required by `StartAgent` (`internal/agent/usecase.go:132`) | — |
+| ••• "凍結" / "解除凍結" | `ProjectRowView.swift:58` | OK | `FreezeProjects` / `ThawProjects` | — |
+| Server ••• "切換主機" / "中斷連線" / "停止 Daemon" | `ProjectsListView.swift:169`, `:172`, `:183` | OK | Local / local / `StopDaemon` | — |
+| Feedback ✕ | `ProjectsListView.swift:210` | OK | Local | — |
+
+### Agents tab — `Agents/AgentsListView.swift`, `Agents/StartAgentView.swift`
+
+| Control | File:line | Verdict | Evidence | Fix applied |
+| :--- | :--- | :--- | :--- | :--- |
+| Filter pills | `AgentsListView.swift:147` | OK | Local filter | — |
+| "啟動新 Agent（project）" | `AgentsListView.swift:47` | OK | Opens Start Agent sheet | — |
+| Agent card / "檢視串流 ›" | `AgentsListView.swift:197`, `:274` | OK | Push detail (`GetAgent`, `StreamOutput`) | — |
+| Card "停止" + context menu "停止 Agent" + confirm | `AgentsListView.swift:261`, `:89`, `:129` | OK | `StopAgent`; also dequeues a queued agent (`internal/agent/stop_usecase.go:43`) | — |
+| Pull to refresh | `AgentsListView.swift:104` | OK | `ListAgents` | — |
+| Feedback ✕ | `AgentsListView.swift:303` | OK | Local | — |
+| Start sheet: name, Program picker, permission picker, working directory | `StartAgentView.swift:35`, `:61`, `:89`, `:117` | OK | Map to `StartAgentRequest.name/command/permission_level/working_directory`; program ids and per-program levels match `internal/agentprogram/domain.go:28-92` | — |
+| "立即啟動 Agent" | `StartAgentView.swift:139` | OK | `AgentService/StartAgent` | — |
+| "取消" / error ✕ | `StartAgentView.swift:182`, `:198` | OK | Local | — |
+
+### Agent detail — `Agents/AgentDetailView.swift`
+
+| Control | File:line | Verdict | Evidence | Fix applied |
+| :--- | :--- | :--- | :--- | :--- |
+| Toolbar ↻ | `AgentDetailView.swift:77` | OK | `GetAgent` + new `StreamOutput` | — |
+| Toolbar "停止" + confirm | `AgentDetailView.swift:86`, `:105` | OK | `StopAgent` | — |
+| Input field submit / send ↑ — **while the agent is `queued`** | `AgentDetailView.swift:224`, `:230` (dock gated by `isLive` at `:45`) | UNBACKED (in that state) | `isLive` includes `queued`, but a queued agent has no process: `SendInput` always returns `ErrAgentNotRunning` (`internal/agent/terminal_usecase.go:6-13`; queued agents are never in `running`) | Pending |
+| Quick keys — **while the agent is `queued`** | `AgentDetailView.swift:154-197` | UNBACKED (in that state) | Same: every keystroke is rejected | Pending |
+| Input field submit / send ↑ (starting, running, frozen) | `AgentDetailView.swift:224`, `:230` | OK | `AgentService/SendInput` writes to the agent PTY | — |
+| Quick keys "✓ Approve (y)", "✕ Reject (n)", "Enter ↵", "Ctrl+C", "⏹ Stop" | `AgentDetailView.swift:154`, `:163`, `:172`, `:181`, `:190` | DECISION | See "Needs product decision" | Not changed |
+| Output toolbar: wrap, A−, A+; "最新輸出" | `AgentDetailView.swift:388`, `:395`, `:403`, `:360` | OK | Local view settings | — |
+
+### Review — `Changes/ChangesSummaryView.swift`, `Changes/FileDiffView.swift`
+
+| Control | File:line | Verdict | Evidence | Fix applied |
+| :--- | :--- | :--- | :--- | :--- |
+| Worktree pills | `ChangesSummaryView.swift:97` | OK | Local selection | — |
+| "全部" / "僅未閱" filter | `ChangesSummaryView.swift:170` | OK | Local filter | — |
+| Pull to refresh / "重新載入" | `ChangesSummaryView.swift:76`, `:242` | OK | `ListWorktrees`, `ListChanges` | — |
+| File row (push diff) | `ChangesSummaryView.swift:278` | OK | `GetFileChange` | — |
+| Viewed ✓ toggle (list) | `ChangesSummaryView.swift:324` | DECISION | See "Needs product decision" | Not changed |
+| Display menu: wrap, A+, A−, reset | `FileDiffView.swift:43-67` | OK | Local view settings | — |
+| Viewed toggle (toolbar) | `FileDiffView.swift:76` | DECISION | See "Needs product decision" | Not changed |
+| "仍要載入完整 Diff" | `FileDiffView.swift:163` | OK | `GetFileChange` with `include_large`; daemon withholds files over 5000 lines (`internal/change/domain.go:21`) | — |
+| "上一個檔案" / "下一個檔案" | `FileDiffView.swift:323`, `:340` | OK | Local navigation | — |
+
+### Root and App shell — `Root/MainTabView.swift`, `App/Sources/*`
+
+No interactive controls. `MainTabView` only reacts to `scenePhase` and connection status; `CajexMobileApp` and
+`AppCompositionRoot` only compose.
+
+## Needs product decision (not changed)
+
+1. **Viewed / Unviewed toggle on the Review screens** (`ChangesSummaryView.swift:324`, `FileDiffView.swift:76`).
+   Calls `ChangeService/MarkViewed` / `UnmarkViewed`, which are real and remote-allowed. They write only the
+   reviewer's bookkeeping in the daemon (the file's content hash at review time, `internal/change/usecase.go:143`),
+   never the repository. The trade-off: it is the only write on a screen the product calls read-only. It drives the
+   progress bar, the "僅未閱" filter, the "· 已更新" marker and the Review tab badge. Removing it makes Review purely
+   read-only but leaves those as dead UI. Keeping it means "read-only" has to be defined as "never changes the
+   repository".
+2. **Agent detail quick keys** (`AgentDetailView.swift:154-197`). All five are real, but they are raw keystrokes, not
+   features:
+   - "✓ Approve (y)" / "✕ Reject (n)" send the literal bytes `y\r` / `n\r` through `SendInput`. Nothing on the daemon
+     knows about an approval. If the agent is not at a y/n prompt (or the program uses a different key, for example a
+     numbered menu), it types a stray `y`/`n` into the session. The labels suggest a real approval feature that does
+     not exist. Options: rename them to plain keys (`y`, `n`), remove them, or wait for a daemon approval API.
+   - "Enter ↵" sends `\r`; "Ctrl+C" sends `0x03`. These are honest about what they do.
+   - "⏹ Stop" duplicates the toolbar "停止" (same `StopAgent` with confirmation). It is a destructive action placed
+     among the keystroke chips.
+
+## Observations (not changed)
+
+- **Start Agent on a closed project.** "啟動新 Agent" (`AgentsListView.swift:47`) and the "啟動 Agent" command
+  (`QuickCommandSheet.swift:120`) are offered for any selected project. The daemon refuses `StartAgent` for a project
+  that is not open (`ErrProjectNotOpen`, FailedPrecondition, `internal/agent/usecase.go:132`). The user sees the
+  error and can open the project from the Projects tab, so this is a state-gating gap, not a missing feature.
+  Suggested follow-up: disable the entry with an "open the project first" hint.
+- **"停止 Daemon" appears in four places** (Hub row menu, Projects server menu, command sheet, plus the 2-step
+  confirmation). The action is backed and confirmed twice. Whether a phone should be able to stop the daemon at all,
+  given it cannot start it again, is a product question, but the daemon deliberately allows it remotely.
