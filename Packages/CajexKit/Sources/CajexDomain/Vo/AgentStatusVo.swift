@@ -12,6 +12,12 @@ public enum AgentStatusVo: String, Equatable, Hashable, Sendable {
         self == .starting || self == .running || self == .queued || self == .frozen
     }
 
+    /// Whether the agent has a program that can receive terminal input. A queued agent has not been launched yet,
+    /// so the Daemon refuses `SendInput` for it; a frozen agent is paused and receives the input once thawed.
+    public var acceptsInput: Bool {
+        self == .starting || self == .running || self == .frozen
+    }
+
     public var displayLabel: String {
         switch self {
         case .starting: return "啟動中"

@@ -42,8 +42,19 @@ public struct AgentDetailView: View {
 
             AgentTerminalOutputView(viewModel: viewModel, palette: palette)
 
-            if viewModel.agent.status.isLive {
+            if viewModel.agent.status.acceptsInput {
                 composerDock
+            } else if viewModel.agent.status.isLive {
+                Text("Agent 排隊中 · 啟動後即可輸入")
+                    .font(.caption)
+                    .foregroundStyle(palette.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(palette.surface)
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(palette.borderHairline).frame(height: 1)
+                    }
             } else {
                 HStack {
                     Text("Agent 已結束 · 唯讀輸出記錄")
