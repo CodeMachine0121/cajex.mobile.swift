@@ -231,41 +231,6 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         )
     }
 
-    public func mergeWorktree(
-        endpoint: DaemonEndpointVo,
-        accessToken: String,
-        worktreeId: String,
-        removeAfterMerge: Bool
-    ) async throws -> MergeWorktreeResultDto {
-        let response: MergeWorktreeWire = try await unary(
-            endpoint: endpoint,
-            procedure: "/cajex.worktree.v1.WorktreeService/MergeWorktree",
-            body: MergeWorktreeRequestWire(worktreeId: worktreeId, remove: removeAfterMerge),
-            accessToken: accessToken
-        )
-        return MergeWorktreeResultDto(
-            merged: response.outcome == "MERGE_OUTCOME_MERGED",
-            baseBranch: response.baseBranch ?? "",
-            mergedCommit: response.mergedCommit ?? "",
-            conflictingPaths: response.conflictingPaths ?? [],
-            removed: response.removed ?? false
-        )
-    }
-
-    public func removeWorktree(
-        endpoint: DaemonEndpointVo,
-        accessToken: String,
-        worktreeId: String,
-        force: Bool
-    ) async throws {
-        let _: EmptyWire = try await unary(
-            endpoint: endpoint,
-            procedure: "/cajex.worktree.v1.WorktreeService/RemoveWorktree",
-            body: RemoveWorktreeRequestWire(worktreeId: worktreeId, force: force),
-            accessToken: accessToken
-        )
-    }
-
     public func listAgents(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> AgentListSnapshotDto {
         let response: ListAgentsWire = try await unary(
             endpoint: endpoint,

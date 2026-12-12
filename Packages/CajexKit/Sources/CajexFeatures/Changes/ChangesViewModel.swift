@@ -12,9 +12,7 @@ public final class ChangesViewModel {
     public private(set) var summariesByWorktreeId: [String: ChangeSummaryDto] = [:]
     public private(set) var summaryErrorsByWorktreeId: [String: String] = [:]
     public private(set) var isLoading: Bool = false
-    public private(set) var isMutating: Bool = false
     public private(set) var togglingPaths: Set<String> = []
-    public private(set) var feedbackMessage: String?
     public private(set) var errorMessage: String?
 
     private let workspaceUseCase: ProjectWorkspaceUseCase
@@ -60,7 +58,6 @@ public final class ChangesViewModel {
             selectedWorktreeId = nil
             summariesByWorktreeId = [:]
             summaryErrorsByWorktreeId = [:]
-            feedbackMessage = nil
             errorMessage = nil
         }
         if nextProject != nil {
@@ -185,53 +182,6 @@ public final class ChangesViewModel {
             viewedCount: viewedCount,
             files: updatedFiles
         )
-    }
-
-    public func mergeWorktree(_ worktree: WorktreeDto, removeAfterMerge: Bool) async {
-        isMutating = true
-        errorMessage = nil
-        feedbackMessage = nil
-        defer { isMutating = false }
-
-        do {
-            let result = try await workspaceUseCase.mergeWorktree(
-                worktreeId: worktree.worktreeId,
-                removeAfterMerge: removeAfterMerge
-            )
-            if result.merged {
-                feedbackMessage = "已合併 \(worktree.branch) 至 \(result.baseBranch)（\(result.mergedCommit.prefix(8))）"
-            } else {
-                errorMessage = "合併發生衝突（\(result.conflictingPaths.joined(separator: ", "))），請回到本機處理。"
-            }
-            await reload()
-        } catch is CancellationError {
-            return
-        } catch let domainError as DomainError {
-            errorMessage = domainError.userMessage
-            await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    public func removeWorktree(_ worktree: WorktreeDto) async {
-        isMutating = true
-        errorMessage = nil
-        feedbackMessage = nil
-        defer { isMutating = false }
-
-        do {
-            try await workspaceUseCase.removeWorktree(worktreeId: worktree.worktreeId, force: false)
-            feedbackMessage = "已刪除 Worktree：\(worktree.branch)"
-            await reload()
-        } catch is CancellationError {
-            return
-        } catch let domainError as DomainError {
-            errorMessage = domainError.userMessage
-            await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
     }
 
     public func makeFileDiffViewModel(

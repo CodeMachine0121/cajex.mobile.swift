@@ -2,7 +2,8 @@ import SwiftUI
 import CajexDomain
 
 /// Tab 2 — Review / Changes: Worktree picker, review progress bar, changed file list with one-tap Viewed toggle,
-/// push Unified Diff Viewer, and confirmed Merge / Remove Worktree actions.
+/// and push into the Unified Diff Viewer. Read-only: this screen never offers operations that change repository
+/// state (merge, remove worktree, ...); the only write is the reviewer's own Viewed bookkeeping.
 public struct ChangesSummaryView: View {
     public enum ReviewFilter: String, CaseIterable, Sendable {
         case all = "全部"
@@ -20,8 +21,6 @@ public struct ChangesSummaryView: View {
     private let palette = CajexPalette()
 
     @State private var reviewFilter: ReviewFilter = .all
-    @State private var pendingMergeWorktree: WorktreeDto?
-    @State private var pendingRemoveWorktree: WorktreeDto?
 
     public init(viewModel: ChangesViewModel, connectionViewModel: ConnectionViewModel) {
         self.viewModel = viewModel
@@ -32,11 +31,8 @@ public struct ChangesSummaryView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let feedback = viewModel.feedbackMessage {
-                        bannerCard(feedback, isError: false)
-                    }
                     if let errorMessage = viewModel.errorMessage {
-                        bannerCard(errorMessage, isError: true)
+                        bannerCard(errorMessage)
                     }
 
                     if !connectionViewModel.status.isAuthenticated {
@@ -80,10 +76,6 @@ public struct ChangesSummaryView: View {
             .refreshable {
                 await viewModel.reload()
             }
-
-            if let worktree = viewModel.selectedWorktree, connectionViewModel.status.isAuthenticated {
-                stickyActionFooter(worktree: worktree)
-            }
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationDestination(for: FileDiffRoute.self) { route in
@@ -94,50 +86,6 @@ public struct ChangesSummaryView: View {
             ) {
                 FileDiffView(viewModel: diffVM)
             }
-        }
-        .confirmationDialog(
-            "高風險操作：確定要合併此 Worktree？",
-            isPresented: Binding(
-                get: { pendingMergeWorktree != nil },
-                set: { if !$0 { pendingMergeWorktree = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let worktree = pendingMergeWorktree {
-                Button("合併並保留 Worktree") {
-                    pendingMergeWorktree = nil
-                    Task { await viewModel.mergeWorktree(worktree, removeAfterMerge: false) }
-                }
-                Button("合併並刪除 Worktree", role: .destructive) {
-                    pendingMergeWorktree = nil
-                    Task { await viewModel.mergeWorktree(worktree, removeAfterMerge: true) }
-                }
-            }
-            Button("取消", role: .cancel) {
-                pendingMergeWorktree = nil
-            }
-        } message: {
-            Text("此操作會將變更寫入目標分支 \(pendingMergeWorktree?.baseBranch ?? "")，建議先確認 Diff 摘要無誤。")
-        }
-        .confirmationDialog(
-            "高風險操作：確定要刪除此 Worktree？",
-            isPresented: Binding(
-                get: { pendingRemoveWorktree != nil },
-                set: { if !$0 { pendingRemoveWorktree = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let worktree = pendingRemoveWorktree {
-                Button("確定刪除 \(worktree.branch)", role: .destructive) {
-                    pendingRemoveWorktree = nil
-                    Task { await viewModel.removeWorktree(worktree) }
-                }
-            }
-            Button("取消", role: .cancel) {
-                pendingRemoveWorktree = nil
-            }
-        } message: {
-            Text("刪除 Worktree 屬於不可逆操作，尚未合併的變更將會遺失。")
         }
     }
 
@@ -407,60 +355,20 @@ public struct ChangesSummaryView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private func stickyActionFooter(worktree: WorktreeDto) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                pendingMergeWorktree = worktree
-            } label: {
-                Label("合併至 \(worktree.baseBranch)", systemImage: "arrow.triangle.merge")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(palette.onAmber)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(palette.amber)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-            }
-            .disabled(viewModel.isMutating)
-
-            Button(role: .destructive) {
-                pendingRemoveWorktree = worktree
-            } label: {
-                Label("移除", systemImage: "trash")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(palette.rose)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    .background(palette.roseSoft)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(palette.roseBorder, lineWidth: 1)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-            }
-            .disabled(viewModel.isMutating)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(palette.barBackground)
-        .overlay(alignment: .top) {
-            Rectangle().fill(palette.borderHairline).frame(height: 1)
-        }
-    }
-
-    private func bannerCard(_ message: String, isError: Bool) -> some View {
+    private func bannerCard(_ message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? palette.rose : palette.emerald)
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(palette.rose)
             Text(message)
                 .font(.caption)
                 .foregroundStyle(palette.textPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(11)
-        .background(isError ? palette.roseSoft : palette.emeraldSoft)
+        .background(palette.roseSoft)
         .overlay {
             RoundedRectangle(cornerRadius: 12)
-                .stroke(isError ? palette.roseBorder : palette.emeraldBorder, lineWidth: 1)
+                .stroke(palette.roseBorder, lineWidth: 1)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }

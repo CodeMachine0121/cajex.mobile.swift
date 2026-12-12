@@ -85,12 +85,6 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
 
     func unmarkViewed(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, worktreeId: String, path: String) async throws {}
 
-    func mergeWorktree(endpoint: DaemonEndpointVo, accessToken: String, worktreeId: String, removeAfterMerge: Bool) async throws -> MergeWorktreeResultDto {
-        MergeWorktreeResultDto(merged: true, baseBranch: "main", mergedCommit: "abc", conflictingPaths: [], removed: removeAfterMerge)
-    }
-
-    func removeWorktree(endpoint: DaemonEndpointVo, accessToken: String, worktreeId: String, force: Bool) async throws {}
-
     func listAgents(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> AgentListSnapshotDto {
         AgentListSnapshotDto(agents: [], frozenProjectIds: [])
     }
