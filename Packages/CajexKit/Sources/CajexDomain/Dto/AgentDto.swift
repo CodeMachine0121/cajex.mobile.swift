@@ -9,6 +9,7 @@ public struct AgentDto: Equatable, Identifiable, Hashable, Sendable {
     public let program: String
     public let model: String
     public let role: String
+    public let permissionLevel: String
     public let status: AgentStatusVo
     public let exitCode: Int32?
     public let createdAtUnixMilli: Int64
@@ -21,6 +22,7 @@ public struct AgentDto: Equatable, Identifiable, Hashable, Sendable {
         program: String,
         model: String = "",
         role: String = "",
+        permissionLevel: String = "",
         status: AgentStatusVo,
         exitCode: Int32? = nil,
         createdAtUnixMilli: Int64 = 0
@@ -32,6 +34,7 @@ public struct AgentDto: Equatable, Identifiable, Hashable, Sendable {
         self.program = program
         self.model = model
         self.role = role
+        self.permissionLevel = permissionLevel
         self.status = status
         self.exitCode = exitCode
         self.createdAtUnixMilli = createdAtUnixMilli

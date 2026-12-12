@@ -123,4 +123,122 @@ struct DaemonProxyTests {
         #expect(chunks == ["hello"])
         #expect(MockURLProtocol.recordedRequests(host: fixture.host).first?.path == "/cajex.agent.v1.AgentService/StreamOutput")
     }
+
+    @Test("OpenProject 與 CloseProject：正確對應 Connect-RPC 路徑與專案 DTO")
+    func openAndCloseProject() async throws {
+        let openFixture = try makeFixture(
+            stub: jsonStub(200, #"{"project":{"projectId":"p1","name":"Cajex","rootPath":"/repo","open":true,"currentBranch":"main"}}"#)
+        )
+        let opened = try await openFixture.proxy.openProject(endpoint: openFixture.endpoint, accessToken: "tok-open", projectId: "p1")
+        #expect(opened == ProjectDto(projectId: "p1", name: "Cajex", rootPath: "/repo", isOpen: true, currentBranch: "main"))
+        #expect(MockURLProtocol.recordedRequests(host: openFixture.host).first?.path == "/cajex.project.v1.ProjectService/OpenProject")
+        #expect(MockURLProtocol.recordedRequests(host: openFixture.host).first?.authorization == "Bearer tok-open")
+
+        let closeFixture = try makeFixture(
+            stub: jsonStub(200, #"{"project":{"projectId":"p1","name":"Cajex","rootPath":"/repo","open":false,"currentBranch":"main"}}"#)
+        )
+        let closed = try await closeFixture.proxy.closeProject(endpoint: closeFixture.endpoint, accessToken: "tok-close", projectId: "p1")
+        #expect(!closed.isOpen)
+        #expect(MockURLProtocol.recordedRequests(host: closeFixture.host).first?.path == "/cajex.project.v1.ProjectService/CloseProject")
+    }
+
+    @Test("FreezeProjects 與 ThawProjects：正確解析專案 IDs 與受影響 Agent 數量")
+    func freezeAndThawProjects() async throws {
+        let freezeFixture = try makeFixture(stub: jsonStub(200, #"{"projectIds":["p1"],"agentCount":2}"#))
+        let frozen = try await freezeFixture.proxy.freezeProjects(
+            endpoint: freezeFixture.endpoint,
+            accessToken: "tok",
+            projectId: "p1",
+            freezeAll: false
+        )
+        #expect(frozen == ProjectFreezeResultDto(projectIds: ["p1"], agentCount: 2))
+        #expect(MockURLProtocol.recordedRequests(host: freezeFixture.host).first?.path == "/cajex.agent.v1.AgentService/FreezeProjects")
+
+        let thawFixture = try makeFixture(stub: jsonStub(200, #"{"projectIds":["p1","p2"],"agentCount":4}"#))
+        let thawed = try await thawFixture.proxy.thawProjects(
+            endpoint: thawFixture.endpoint,
+            accessToken: "tok",
+            projectId: nil,
+            thawAll: true
+        )
+        #expect(thawed == ProjectFreezeResultDto(projectIds: ["p1", "p2"], agentCount: 4))
+        #expect(MockURLProtocol.recordedRequests(host: thawFixture.host).first?.path == "/cajex.agent.v1.AgentService/ThawProjects")
+    }
+
+    @Test("GetFileChange：正確解碼 Unified Diff Hunks 與行種類")
+    func getFileChangeDecodesUnifiedDiff() async throws {
+        let body = #"""
+        {
+          "file": {
+            "path": "Sources/App.swift",
+            "oldPath": "",
+            "kind": "CHANGE_KIND_MODIFIED",
+            "binary": false,
+            "large": false,
+            "addedLines": 2,
+            "removedLines": 1,
+            "viewed": true,
+            "changedSinceViewed": false
+          },
+          "sections": [
+            {
+              "oldStart": 10,
+              "oldCount": 2,
+              "newStart": 10,
+              "newCount": 3,
+              "lines": [
+                {"kind": "LINE_KIND_UNCHANGED", "oldNumber": 10, "newNumber": 10, "text": "struct App {"},
+                {"kind": "LINE_KIND_REMOVED", "oldNumber": 11, "newNumber": 0, "text": "    let v = 1"},
+                {"kind": "LINE_KIND_ADDED", "oldNumber": 0, "newNumber": 11, "text": "    let v = 2"},
+                {"kind": "LINE_KIND_ADDED", "oldNumber": 0, "newNumber": 12, "text": "    let ready = true", "noFinalNewline": true}
+              ]
+            }
+          ],
+          "linesWithheld": false
+        }
+        """#
+        let fixture = try makeFixture(stub: jsonStub(200, body))
+
+        let change = try await fixture.proxy.getFileChange(
+            endpoint: fixture.endpoint,
+            accessToken: "tok",
+            projectId: "p1",
+            worktreeId: "wt-1",
+            path: "Sources/App.swift",
+            includeLarge: false
+        )
+
+        #expect(MockURLProtocol.recordedRequests(host: fixture.host).first?.path == "/cajex.change.v1.ChangeService/GetFileChange")
+        #expect(change.file.path == "Sources/App.swift")
+        #expect(change.file.kind == .modified)
+        #expect(change.file.isViewed)
+        #expect(!change.linesWithheld)
+        #expect(change.sections.count == 1)
+        #expect(change.sections[0].hunkHeader == "@@ -10,2 +10,3 @@")
+        #expect(change.sections[0].lines.map(\.kind) == [.unchanged, .removed, .added, .added])
+        #expect(change.sections[0].lines[3].noFinalNewline)
+    }
+
+    @Test("MarkViewed 與 UnmarkViewed：正確呼叫 ChangeService 端點")
+    func markAndUnmarkViewed() async throws {
+        let markFixture = try makeFixture(stub: jsonStub(200, "{}"))
+        try await markFixture.proxy.markViewed(
+            endpoint: markFixture.endpoint,
+            accessToken: "tok",
+            projectId: "p1",
+            worktreeId: "wt-1",
+            path: "Sources/App.swift"
+        )
+        #expect(MockURLProtocol.recordedRequests(host: markFixture.host).first?.path == "/cajex.change.v1.ChangeService/MarkViewed")
+
+        let unmarkFixture = try makeFixture(stub: jsonStub(200, "{}"))
+        try await unmarkFixture.proxy.unmarkViewed(
+            endpoint: unmarkFixture.endpoint,
+            accessToken: "tok",
+            projectId: "p1",
+            worktreeId: "wt-1",
+            path: "Sources/App.swift"
+        )
+        #expect(MockURLProtocol.recordedRequests(host: unmarkFixture.host).first?.path == "/cajex.change.v1.ChangeService/UnmarkViewed")
+    }
 }

@@ -9,8 +9,14 @@ public protocol IDaemonProxy: Sendable {
     func revokeDevice(endpoint: DaemonEndpointVo, accessToken: String, deviceId: String) async throws -> PairedDeviceDto
 
     func listProjects(endpoint: DaemonEndpointVo, accessToken: String) async throws -> [ProjectDto]
+    func openProject(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> ProjectDto
+    func closeProject(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> ProjectDto
+
     func listWorktrees(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> [WorktreeDto]
     func listChanges(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, worktreeId: String) async throws -> ChangeSummaryDto
+    func getFileChange(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, worktreeId: String, path: String, includeLarge: Bool) async throws -> FileChangeDto
+    func markViewed(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, worktreeId: String, path: String) async throws
+    func unmarkViewed(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, worktreeId: String, path: String) async throws
     func mergeWorktree(endpoint: DaemonEndpointVo, accessToken: String, worktreeId: String, removeAfterMerge: Bool) async throws -> MergeWorktreeResultDto
     func removeWorktree(endpoint: DaemonEndpointVo, accessToken: String, worktreeId: String, force: Bool) async throws
 
@@ -20,6 +26,8 @@ public protocol IDaemonProxy: Sendable {
     func stopAgent(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) async throws -> AgentDto
     func sendAgentInput(endpoint: DaemonEndpointVo, accessToken: String, input: SendAgentInputDto) async throws
     func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<String, Error>
+    func freezeProjects(endpoint: DaemonEndpointVo, accessToken: String, projectId: String?, freezeAll: Bool) async throws -> ProjectFreezeResultDto
+    func thawProjects(endpoint: DaemonEndpointVo, accessToken: String, projectId: String?, thawAll: Bool) async throws -> ProjectFreezeResultDto
 
     func stopDaemon(endpoint: DaemonEndpointVo, accessToken: String) async throws -> Int32
 }

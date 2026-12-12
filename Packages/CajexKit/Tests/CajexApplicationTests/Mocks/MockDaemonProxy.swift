@@ -15,15 +15,44 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
             PairedDeviceDto(deviceId: "", name: "iPhone", platform: "ios", pairedAtUnixMilli: 0, lastSeenAtUnixMilli: 0, revoked: true)
         )
         var listProjectsResults: [Result<[ProjectDto], DomainError>] = [.success([])]
+        var openProjectResult: Result<ProjectDto, DomainError> = .success(
+            ProjectDto(projectId: "p1", name: "Cajex", rootPath: "/repo", isOpen: true, currentBranch: "main")
+        )
+        var closeProjectResult: Result<ProjectDto, DomainError> = .success(
+            ProjectDto(projectId: "p1", name: "Cajex", rootPath: "/repo", isOpen: false, currentBranch: "main")
+        )
+        var fileChangeResult: Result<FileChangeDto, DomainError> = .success(
+            FileChangeDto(
+                file: ChangedFileSummaryDto(path: "README.md", kind: .modified, addedLines: 1, removedLines: 0),
+                sections: []
+            )
+        )
+        var markViewedResult: Result<Void, DomainError> = .success(())
+        var unmarkViewedResult: Result<Void, DomainError> = .success(())
+        var freezeProjectsResult: Result<ProjectFreezeResultDto, DomainError> = .success(
+            ProjectFreezeResultDto(projectIds: ["p1"], agentCount: 1)
+        )
+        var thawProjectsResult: Result<ProjectFreezeResultDto, DomainError> = .success(
+            ProjectFreezeResultDto(projectIds: ["p1"], agentCount: 1)
+        )
         var sendInputResult: Result<Void, DomainError> = .success(())
         var stopDaemonResult: Result<Int32, DomainError> = .success(1)
 
         var healthCallCount = 0
+        var healthEndpoints: [String] = []
         var pairedCodes: [String] = []
         var refreshedTokens: [String] = []
         var revokedDeviceIds: [String] = []
         var remoteStatusAccessTokens: [String] = []
         var listProjectsAccessTokens: [String] = []
+        var openedProjectIds: [String] = []
+        var closedProjectIds: [String] = []
+        var fileChangePaths: [String] = []
+        var fileChangeIncludeLargeFlags: [Bool] = []
+        var markedViewedPaths: [String] = []
+        var unmarkedViewedPaths: [String] = []
+        var freezeCalls: [(projectId: String?, all: Bool)] = []
+        var thawCalls: [(projectId: String?, all: Bool)] = []
         var sendInputCallCount = 0
         var stopDaemonAccessTokens: [String] = []
     }
@@ -41,6 +70,7 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
     func checkHealth(endpoint: DaemonEndpointVo) async throws -> DaemonHealthDto {
         try state.withLock {
             $0.healthCallCount += 1
+            $0.healthEndpoints.append(endpoint.baseURL.absoluteString)
             return try $0.healthResult.get()
         }
     }
@@ -81,10 +111,53 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
         }
     }
 
+    func openProject(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> ProjectDto {
+        try state.withLock {
+            $0.openedProjectIds.append(projectId)
+            return try $0.openProjectResult.get()
+        }
+    }
+
+    func closeProject(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> ProjectDto {
+        try state.withLock {
+            $0.closedProjectIds.append(projectId)
+            return try $0.closeProjectResult.get()
+        }
+    }
+
     func listWorktrees(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> [WorktreeDto] { [] }
 
     func listChanges(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, worktreeId: String) async throws -> ChangeSummaryDto {
         ChangeSummaryDto(worktreeId: worktreeId, fileCount: 0, addedLines: 0, removedLines: 0, viewedCount: 0, files: [])
+    }
+
+    func getFileChange(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        worktreeId: String,
+        path: String,
+        includeLarge: Bool
+    ) async throws -> FileChangeDto {
+        try state.withLock {
+            $0.fileChangePaths.append(path)
+            $0.fileChangeIncludeLargeFlags.append(includeLarge)
+            return try $0.fileChangeResult.get()
+        }
+    }
+
+    func markViewed(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, worktreeId: String, path: String) async throws {
+        try state.withLock {
+            $0.markedViewedPaths.append(path)
+            try $0.markViewedResult.get()
+        }
+    }
+
+    func unmarkViewed(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, worktreeId: String, path: String) async throws {
+        try state.withLock {
+            $0.unmarkedViewedPaths.append(path)
+            try $0.unmarkViewedResult.get()
+        }
     }
 
     func mergeWorktree(endpoint: DaemonEndpointVo, accessToken: String, worktreeId: String, removeAfterMerge: Bool) async throws -> MergeWorktreeResultDto {
@@ -118,6 +191,30 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
 
     func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { $0.finish() }
+    }
+
+    func freezeProjects(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String?,
+        freezeAll: Bool
+    ) async throws -> ProjectFreezeResultDto {
+        try state.withLock {
+            $0.freezeCalls.append((projectId: projectId, all: freezeAll))
+            return try $0.freezeProjectsResult.get()
+        }
+    }
+
+    func thawProjects(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String?,
+        thawAll: Bool
+    ) async throws -> ProjectFreezeResultDto {
+        try state.withLock {
+            $0.thawCalls.append((projectId: projectId, all: thawAll))
+            return try $0.thawProjectsResult.get()
+        }
     }
 
     func stopDaemon(endpoint: DaemonEndpointVo, accessToken: String) async throws -> Int32 {

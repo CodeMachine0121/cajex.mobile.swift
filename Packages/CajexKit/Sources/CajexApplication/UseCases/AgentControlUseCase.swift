@@ -63,4 +63,36 @@ public actor AgentControlUseCase {
         let context = try await connectionUseCase.authorizedStreamContext()
         return daemonProxy.streamAgentOutput(endpoint: context.endpoint, accessToken: context.accessToken, agentId: agentId)
     }
+
+    /// Freezes one project (by id/name) or all projects on the active Daemon.
+    public func freezeProjects(projectId: String?, freezeAll: Bool = false) async throws -> ProjectFreezeResultDto {
+        let key = freezeAll ? "freeze-projects:all" : "freeze-projects:\(projectId ?? "")"
+        try nonIdempotentGuard.begin(operationKey: key, label: "凍結專案")
+        defer { nonIdempotentGuard.finish(operationKey: key) }
+
+        return try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
+            try await daemonProxy.freezeProjects(
+                endpoint: endpoint,
+                accessToken: token,
+                projectId: projectId,
+                freezeAll: freezeAll
+            )
+        }
+    }
+
+    /// Thaws one frozen project (by id/name) or all projects on the active Daemon.
+    public func thawProjects(projectId: String?, thawAll: Bool = false) async throws -> ProjectFreezeResultDto {
+        let key = thawAll ? "thaw-projects:all" : "thaw-projects:\(projectId ?? "")"
+        try nonIdempotentGuard.begin(operationKey: key, label: "解除凍結專案")
+        defer { nonIdempotentGuard.finish(operationKey: key) }
+
+        return try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
+            try await daemonProxy.thawProjects(
+                endpoint: endpoint,
+                accessToken: token,
+                projectId: projectId,
+                thawAll: thawAll
+            )
+        }
+    }
 }

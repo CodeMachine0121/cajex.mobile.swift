@@ -296,4 +296,71 @@ struct ConnectionUseCaseTests {
         #expect(dto.connections.map(\.host) == ["100.64.0.10", "100.64.0.20"])
         #expect(dto.lastEndpoint == "http://100.64.0.20:41643")
     }
+
+    // MARK: - 多主機切換與手動中斷 vs 解除配對
+
+    @Test("一鍵切換主機（selectServer）應更新使用中主機並立即對新主機驗證連線")
+    func selectServerSwitchesAndConnects() async throws {
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(
+            credentials: [hostA, hostB],
+            activeConnectionId: hostA.toDomain().connectionId
+        ))
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        let status = try await useCase.selectServer(connectionId: hostB.toDomain().connectionId)
+
+        #expect(status == .connectedAuthenticated(endpoint: "http://100.64.0.20:41643", deviceName: "iPhone", daemonVersion: "1.2.0"))
+        #expect(repository.savedHistory.last?.activeConnectionId == hostB.toDomain().connectionId)
+        #expect(daemon.recorded.healthEndpoints == ["http://100.64.0.20:41643"])
+        #expect(daemon.recorded.remoteStatusAccessTokens == ["cjx_at_b"])
+    }
+
+    @Test("手動中斷連線（disconnect）應保留 Keychain 憑證、不撤銷裝置，並阻擋授權操作直到重連")
+    func disconnectKeepsCredentialsAndBlocksUntilReconnect() async throws {
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(
+            credentials: [hostA, hostB],
+            activeConnectionId: hostA.toDomain().connectionId
+        ))
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        let disconnected = await useCase.disconnect()
+
+        #expect(disconnected == .disconnected(endpoint: "http://100.64.0.10:41643", host: "100.64.0.10"))
+        #expect(daemon.recorded.revokedDeviceIds.isEmpty)
+        #expect(repository.savedHistory.isEmpty)
+
+        // 背景恢復時應維持手動中斷狀態，不自動呼叫 Daemon
+        let keptDisconnected = await useCase.evaluateConnection(respectManualDisconnect: true)
+        #expect(keptDisconnected == .disconnected(endpoint: "http://100.64.0.10:41643", host: "100.64.0.10"))
+        #expect(daemon.recorded.healthCallCount == 0)
+
+        // 中斷狀態下執行授權操作會被攔截
+        await #expect(throws: DomainError.self) {
+            try await useCase.executeAuthorized(isIdempotent: true) { _, token in token }
+        }
+
+        // 點選重連（reconnect）後恢復已連線狀態並可執行操作
+        let reconnected = await useCase.reconnect()
+        #expect(reconnected == .connectedAuthenticated(endpoint: "http://100.64.0.10:41643", deviceName: "iPhone", daemonVersion: "1.2.0"))
+        let token = try await useCase.executeAuthorized(isIdempotent: true) { _, accessToken in accessToken }
+        #expect(token == "cjx_at_a")
+    }
+
+    @Test("手動中斷後一鍵切換至另一台主機（selectServer）應清除中斷狀態並連上新主機")
+    func selectServerAfterDisconnectReconnectsToTarget() async throws {
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(
+            credentials: [hostA, hostB],
+            activeConnectionId: hostA.toDomain().connectionId
+        ))
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        _ = await useCase.disconnect()
+        let status = try await useCase.selectServer(connectionId: hostB.toDomain().connectionId)
+
+        #expect(status == .connectedAuthenticated(endpoint: "http://100.64.0.20:41643", deviceName: "iPhone", daemonVersion: "1.2.0"))
+        #expect(daemon.recorded.remoteStatusAccessTokens == ["cjx_at_b"])
+    }
 }

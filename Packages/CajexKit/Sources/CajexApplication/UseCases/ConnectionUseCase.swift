@@ -9,6 +9,7 @@ public actor ConnectionUseCase {
     private let credentialRepository: any ICredentialRepository
     private let clockProxy: any IClockProxy
     private let tailscaleNodeProxy: any ITailscaleNodeProxy
+    private var isManuallyDisconnected = false
 
     public init(
         daemonProxy: any IDaemonProxy,
@@ -27,10 +28,12 @@ public actor ConnectionUseCase {
         try credentialRepository.load().toDomain().toDto()
     }
 
-    /// Evaluates the exact four-state connection status required by the specification (§4.1).
-    public func evaluateConnection(preferredEndpointRaw: String? = nil) async -> ConnectionStatusVo {
-        let nodeStatus = await tailscaleNodeProxy.start()
-
+    /// Evaluates the active Daemon Server connection status.
+    /// Pass `respectManualDisconnect: true` for background/network auto-resume so an explicit user disconnect is preserved.
+    public func evaluateConnection(
+        preferredEndpointRaw: String? = nil,
+        respectManualDisconnect: Bool = false
+    ) async -> ConnectionStatusVo {
         let saved: SavedConnectionsDomain
         do {
             saved = try credentialRepository.load().toDomain()
@@ -39,6 +42,27 @@ public actor ConnectionUseCase {
         } catch {
             return .tailscaleUnavailable(reason: error.localizedDescription)
         }
+        return await evaluate(
+            saved: saved,
+            preferredEndpointRaw: preferredEndpointRaw,
+            respectManualDisconnect: respectManualDisconnect
+        )
+    }
+
+    private func evaluate(
+        saved: SavedConnectionsDomain,
+        preferredEndpointRaw: String?,
+        respectManualDisconnect: Bool
+    ) async -> ConnectionStatusVo {
+        if respectManualDisconnect && isManuallyDisconnected {
+            if let active = saved.activeCredential {
+                return .disconnected(endpoint: active.endpointURLString, host: active.toDomain().hostDisplayName)
+            }
+            return .unpaired(endpoint: "", notice: nil)
+        }
+
+        isManuallyDisconnected = false
+        let nodeStatus = await tailscaleNodeProxy.start()
 
         let savedCredential = saved.activeCredential
         let targetRaw = savedCredential?.endpointURLString ?? preferredEndpointRaw ?? saved.lastEndpointURLString ?? ""
@@ -125,6 +149,38 @@ public actor ConnectionUseCase {
     public func activateConnection(connectionId: String) throws {
         let saved = try credentialRepository.load().toDomain()
         try credentialRepository.save(saved.activating(connectionId: connectionId).toEntity())
+        isManuallyDisconnected = false
+    }
+
+    /// Switches to another saved Daemon Server and immediately verifies & authenticates its session.
+    public func selectServer(connectionId: String) async throws -> ConnectionStatusVo {
+        let saved = try credentialRepository.load().toDomain()
+        let updated = try saved.activating(connectionId: connectionId)
+        try credentialRepository.save(updated.toEntity())
+        isManuallyDisconnected = false
+        return await evaluate(saved: updated, preferredEndpointRaw: nil, respectManualDisconnect: false)
+    }
+
+    /// Explicitly disconnects the active session without deleting local credentials or revoking the paired device.
+    public func disconnect() -> ConnectionStatusVo {
+        isManuallyDisconnected = true
+        do {
+            let saved = try credentialRepository.load().toDomain()
+            if let active = saved.activeCredential {
+                return .disconnected(endpoint: active.endpointURLString, host: active.toDomain().hostDisplayName)
+            }
+            return .unpaired(endpoint: "", notice: nil)
+        } catch let domainError as DomainError {
+            return .tailscaleUnavailable(reason: domainError.userMessage)
+        } catch {
+            return .tailscaleUnavailable(reason: error.localizedDescription)
+        }
+    }
+
+    /// Clears a manual disconnect and reconnects to the active Daemon Server.
+    public func reconnect(preferredEndpointRaw: String? = nil) async -> ConnectionStatusVo {
+        isManuallyDisconnected = false
+        return await evaluateConnection(preferredEndpointRaw: preferredEndpointRaw, respectManualDisconnect: false)
     }
 
     /// Deletes a saved connection: asks the Daemon to revoke this device (best effort) and always removes the
@@ -156,6 +212,9 @@ public actor ConnectionUseCase {
         }
 
         try removeCredential(connectionId: connectionId)
+        if saved.activeConnectionId == connectionId {
+            isManuallyDisconnected = false
+        }
         return DeleteConnectionResultDto(
             connectionId: connectionId,
             isRemoteRevoked: isRemoteRevoked,
@@ -196,6 +255,7 @@ public actor ConnectionUseCase {
     }
 
     private func redeemPairing(payload: PairingPayloadDomain, deviceName: String, devicePlatform: String) async throws -> ConnectionStatusVo {
+        isManuallyDisconnected = false
         if case .needsLogin = await tailscaleNodeProxy.start() {
             throw DomainError.tailscaleUnavailable("尚未登入 Tailscale 網路，請先點選「登入 Tailscale 網路」。")
         }
@@ -219,6 +279,9 @@ public actor ConnectionUseCase {
     }
 
     private func loadActiveEndpointAndCredential() async throws -> (DaemonEndpointVo, DeviceCredential) {
+        if isManuallyDisconnected {
+            throw DomainError.failedPrecondition("目前已手動中斷連線，請先重新連線至 Daemon Server。")
+        }
         guard let stored = try credentialRepository.load().toDomain().activeCredential else {
             throw DomainError.unauthenticated("尚未配對裝置")
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The four explicit connection states required by the Cajex Remote MVP Specification (§4.1).
+/// Explicit connection states of the active Daemon Server session.
 public enum ConnectionStatusVo: Equatable, Sendable {
     /// Tailscale network is unavailable or the Daemon node is unreachable.
     case tailscaleUnavailable(reason: String)
@@ -10,6 +10,8 @@ public enum ConnectionStatusVo: Equatable, Sendable {
     case connectedAuthenticated(endpoint: String, deviceName: String, daemonVersion: String)
     /// App resumed from background or mobile network switched (4G/5G/Wi-Fi); re-establishing streams & snapshot.
     case reconnecting(endpoint: String, detail: String)
+    /// Explicitly disconnected by the user; server remains saved in Keychain and can be reconnected anytime.
+    case disconnected(endpoint: String, host: String)
 
     public var displayTitle: String {
         switch self {
@@ -21,11 +23,18 @@ public enum ConnectionStatusVo: Equatable, Sendable {
             return "已連線並驗證成功"
         case .reconnecting:
             return "背景／網路中斷重連中"
+        case .disconnected:
+            return "已手動中斷連線"
         }
     }
 
     public var isAuthenticated: Bool {
         if case .connectedAuthenticated = self { return true }
+        return false
+    }
+
+    public var isDisconnected: Bool {
+        if case .disconnected = self { return true }
         return false
     }
 }

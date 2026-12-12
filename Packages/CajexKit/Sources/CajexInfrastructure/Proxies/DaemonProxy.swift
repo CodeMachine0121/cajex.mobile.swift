@@ -119,6 +119,32 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         return (response.projects ?? []).map { $0.toDto() }
     }
 
+    public func openProject(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> ProjectDto {
+        let response: SingleProjectWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.project.v1.ProjectService/OpenProject",
+            body: ProjectActionRequestWire(project: projectId),
+            accessToken: accessToken
+        )
+        guard let project = response.project else {
+            throw DomainError.notFound("找不到專案 \(projectId)")
+        }
+        return project.toDto()
+    }
+
+    public func closeProject(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> ProjectDto {
+        let response: SingleProjectWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.project.v1.ProjectService/CloseProject",
+            body: ProjectActionRequestWire(project: projectId),
+            accessToken: accessToken
+        )
+        guard let project = response.project else {
+            throw DomainError.notFound("找不到專案 \(projectId)")
+        }
+        return project.toDto()
+    }
+
     public func listWorktrees(endpoint: DaemonEndpointVo, accessToken: String, projectId: String) async throws -> [WorktreeDto] {
         let response: ListWorktreesWire = try await unary(
             endpoint: endpoint,
@@ -148,6 +174,60 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
             removedLines: response.removedLines ?? 0,
             viewedCount: response.viewedCount ?? 0,
             files: (response.files ?? []).map { $0.toDto() }
+        )
+    }
+
+    public func getFileChange(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        worktreeId: String,
+        path: String,
+        includeLarge: Bool
+    ) async throws -> FileChangeDto {
+        let response: GetFileChangeWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.change.v1.ChangeService/GetFileChange",
+            body: GetFileChangeRequestWire(
+                project: projectId,
+                worktreeId: worktreeId,
+                path: path,
+                range: "CHANGE_RANGE_ALL",
+                ignoreWhitespace: false,
+                includeLarge: includeLarge
+            ),
+            accessToken: accessToken
+        )
+        return response.toDto(fallbackPath: path)
+    }
+
+    public func markViewed(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        worktreeId: String,
+        path: String
+    ) async throws {
+        let _: EmptyWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.change.v1.ChangeService/MarkViewed",
+            body: FileViewedRequestWire(project: projectId, worktreeId: worktreeId, path: path),
+            accessToken: accessToken
+        )
+    }
+
+    public func unmarkViewed(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        worktreeId: String,
+        path: String
+    ) async throws {
+        let _: EmptyWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.change.v1.ChangeService/UnmarkViewed",
+            body: FileViewedRequestWire(project: projectId, worktreeId: worktreeId, path: path),
+            accessToken: accessToken
         )
     }
 
@@ -340,6 +420,44 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                 task.cancel()
             }
         }
+    }
+
+    public func freezeProjects(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String?,
+        freezeAll: Bool
+    ) async throws -> ProjectFreezeResultDto {
+        let body = FreezeProjectsRequestWire(
+            project: freezeAll ? nil : projectId,
+            all: freezeAll ? true : nil
+        )
+        let response: FreezeProjectsWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.agent.v1.AgentService/FreezeProjects",
+            body: body,
+            accessToken: accessToken
+        )
+        return response.toDto()
+    }
+
+    public func thawProjects(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String?,
+        thawAll: Bool
+    ) async throws -> ProjectFreezeResultDto {
+        let body = FreezeProjectsRequestWire(
+            project: thawAll ? nil : projectId,
+            all: thawAll ? true : nil
+        )
+        let response: FreezeProjectsWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.agent.v1.AgentService/ThawProjects",
+            body: body,
+            accessToken: accessToken
+        )
+        return response.toDto()
     }
 
     public func stopDaemon(endpoint: DaemonEndpointVo, accessToken: String) async throws -> Int32 {

@@ -30,6 +30,13 @@ public struct DaemonEndpointVo: Equatable, Hashable, Sendable {
             throw DomainError.invalidEndpoint(trimmed)
         }
 
+        let normalizedHost = parsedHost.lowercased()
+        if normalizedHost == "login.tailscale.com" || normalizedHost.hasSuffix(".login.tailscale.com") {
+            throw DomainError.invalidEndpoint(
+                "這看起來是 Tailscale 登入網址（login.tailscale.com），請改填 Mac 上 Cajex TUI Remote 視窗顯示的 Daemon 位址（例：100.x.x.x:41643 或主機.ts.net）"
+            )
+        }
+
         self.baseURL = resolvedURL
         self.host = parsedHost
     }

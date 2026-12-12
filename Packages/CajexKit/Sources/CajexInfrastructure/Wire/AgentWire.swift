@@ -9,6 +9,7 @@ struct AgentWire: Decodable {
     let program: String?
     let model: String?
     let role: String?
+    let permissionLevel: String?
     let status: String?
     let exitCode: Int32?
     let createdAtUnixMilli: ProtoInt64Wire?
@@ -31,6 +32,7 @@ struct AgentWire: Decodable {
             program: program ?? "",
             model: model ?? "",
             role: role ?? "",
+            permissionLevel: permissionLevel ?? "",
             status: mappedStatus,
             exitCode: exitCode,
             createdAtUnixMilli: createdAtUnixMilli?.value ?? 0

@@ -62,4 +62,26 @@ struct AgentControlUseCaseTests {
             _ = try await useCase.streamOutput(agentId: "agent-1")
         }
     }
+
+    @Test("凍結與解除凍結專案（單一專案與全部專案）應正確呼叫 Daemon")
+    func freezeAndThawProjects() async throws {
+        let daemon = MockDaemonProxy {
+            $0.freezeProjectsResult = .success(ProjectFreezeResultDto(projectIds: ["p1"], agentCount: 2))
+            $0.thawProjectsResult = .success(ProjectFreezeResultDto(projectIds: ["p1", "p2"], agentCount: 3))
+        }
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+
+        let frozen = try await useCase.freezeProjects(projectId: "p1", freezeAll: false)
+        let thawed = try await useCase.thawProjects(projectId: nil, thawAll: true)
+
+        #expect(frozen == ProjectFreezeResultDto(projectIds: ["p1"], agentCount: 2))
+        #expect(thawed == ProjectFreezeResultDto(projectIds: ["p1", "p2"], agentCount: 3))
+        #expect(daemon.recorded.freezeCalls.count == 1)
+        #expect(daemon.recorded.freezeCalls.first?.projectId == "p1")
+        #expect(daemon.recorded.freezeCalls.first?.all == false)
+        #expect(daemon.recorded.thawCalls.count == 1)
+        #expect(daemon.recorded.thawCalls.first?.projectId == nil)
+        #expect(daemon.recorded.thawCalls.first?.all == true)
+    }
 }

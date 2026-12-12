@@ -19,6 +19,26 @@ public actor ProjectWorkspaceUseCase {
         }
     }
 
+    public func openProject(projectId: String) async throws -> ProjectDto {
+        let key = "open-project:\(projectId)"
+        try nonIdempotentGuard.begin(operationKey: key, label: "開啟專案")
+        defer { nonIdempotentGuard.finish(operationKey: key) }
+
+        return try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
+            try await daemonProxy.openProject(endpoint: endpoint, accessToken: token, projectId: projectId)
+        }
+    }
+
+    public func closeProject(projectId: String) async throws -> ProjectDto {
+        let key = "close-project:\(projectId)"
+        try nonIdempotentGuard.begin(operationKey: key, label: "關閉專案")
+        defer { nonIdempotentGuard.finish(operationKey: key) }
+
+        return try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
+            try await daemonProxy.closeProject(endpoint: endpoint, accessToken: token, projectId: projectId)
+        }
+    }
+
     public func listWorktrees(projectId: String) async throws -> [WorktreeDto] {
         try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
             try await daemonProxy.listWorktrees(endpoint: endpoint, accessToken: token, projectId: projectId)
@@ -28,6 +48,48 @@ public actor ProjectWorkspaceUseCase {
     public func loadChangeSummary(projectId: String, worktreeId: String) async throws -> ChangeSummaryDto {
         try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
             try await daemonProxy.listChanges(endpoint: endpoint, accessToken: token, projectId: projectId, worktreeId: worktreeId)
+        }
+    }
+
+    public func loadFileChange(
+        projectId: String,
+        worktreeId: String,
+        path: String,
+        includeLarge: Bool = false
+    ) async throws -> FileChangeDto {
+        try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
+            try await daemonProxy.getFileChange(
+                endpoint: endpoint,
+                accessToken: token,
+                projectId: projectId,
+                worktreeId: worktreeId,
+                path: path,
+                includeLarge: includeLarge
+            )
+        }
+    }
+
+    public func markFileViewed(projectId: String, worktreeId: String, path: String) async throws {
+        try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
+            try await daemonProxy.markViewed(
+                endpoint: endpoint,
+                accessToken: token,
+                projectId: projectId,
+                worktreeId: worktreeId,
+                path: path
+            )
+        }
+    }
+
+    public func unmarkFileViewed(projectId: String, worktreeId: String, path: String) async throws {
+        try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
+            try await daemonProxy.unmarkViewed(
+                endpoint: endpoint,
+                accessToken: token,
+                projectId: projectId,
+                worktreeId: worktreeId,
+                path: path
+            )
         }
     }
 

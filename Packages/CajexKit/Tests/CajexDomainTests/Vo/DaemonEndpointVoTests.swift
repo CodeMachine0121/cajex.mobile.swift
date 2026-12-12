@@ -30,4 +30,27 @@ struct DaemonEndpointVoTests {
             _ = try DaemonEndpointVo(rawInput: "   ")
         }
     }
+
+    @Test("誤填 Tailscale 登入網址（login.tailscale.com）時應拒絕並給出繁體中文提示",
+          arguments: [
+              "https://login.tailscale.com/a/abc123",
+              "login.tailscale.com",
+              "http://LOGIN.TAILSCALE.COM:443",
+              "https://sub.login.tailscale.com/auth",
+          ])
+    func rejectsTailscaleLoginURL(input: String) {
+        do {
+            _ = try DaemonEndpointVo(rawInput: input)
+            Issue.record("預期應拒絕 \(input)")
+        } catch let error as DomainError {
+            guard case .invalidEndpoint(let detail) = error else {
+                Issue.record("預期 invalidEndpoint，實際為 \(error)")
+                return
+            }
+            #expect(detail.contains("login.tailscale.com"))
+            #expect(detail.contains("Tailscale 登入網址"))
+        } catch {
+            Issue.record("預期 DomainError，實際為 \(error)")
+        }
+    }
 }

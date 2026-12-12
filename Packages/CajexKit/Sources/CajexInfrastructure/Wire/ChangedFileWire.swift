@@ -6,9 +6,11 @@ struct ChangedFileWire: Decodable {
     let oldPath: String?
     let kind: String?
     let binary: Bool?
+    let large: Bool?
     let addedLines: Int32?
     let removedLines: Int32?
     let viewed: Bool?
+    let changedSinceViewed: Bool?
 
     func toDto() -> ChangedFileSummaryDto {
         let mappedKind: ChangeKindVo
@@ -24,9 +26,11 @@ struct ChangedFileWire: Decodable {
             oldPath: oldPath ?? "",
             kind: mappedKind,
             isBinary: binary ?? false,
+            isLarge: large ?? false,
             addedLines: addedLines ?? 0,
             removedLines: removedLines ?? 0,
-            isViewed: viewed ?? false
+            isViewed: viewed ?? false,
+            changedSinceViewed: changedSinceViewed ?? false
         )
     }
 }
