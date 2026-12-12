@@ -5,6 +5,9 @@ public enum DomainError: Error, Equatable, Sendable {
     case tailscaleUnavailable(String)
     /// A request would have left the phone in cleartext outside the tailnet, so it was never sent.
     case insecureTransportRefused(String)
+    /// The request could not get through the embedded node's local tailnet proxy (refused, dropped or timed out while
+    /// the node reported running), which usually means iOS reclaimed the node's sockets during suspension.
+    case tailnetProxyUnreachable(String)
     case invalidEndpoint(String)
     case invalidPairingPayload(String)
     case invalidArgument(String)
@@ -24,6 +27,8 @@ public enum DomainError: Error, Equatable, Sendable {
             return "Tailscale 網路未就緒或無法連上 Daemon：\(detail)"
         case .insecureTransportRefused(let detail):
             return "為保護裝置憑證與終端機內容，已拒絕在 Tailscale 網路之外以明文連線至 Daemon：\(detail)"
+        case .tailnetProxyUnreachable(let detail):
+            return "內嵌 Tailscale 的本機連線已失效，已嘗試重建節點；非等冪操作不會自動重送：\(detail)"
         case .invalidEndpoint(let detail):
             return "Daemon 位址格式無效：\(detail)"
         case .invalidPairingPayload(let detail):

@@ -356,13 +356,13 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                     let bodyJSON = try JSONEncoder().encode(AgentIdRequestWire(agentId: agentId))
                     request.httpBody = codec.encodeFrame(payload: bodyJSON)
 
-                    let streamSession = try await self.trustedSession(
+                    let streamRoute = try await self.trustedSession(
                         for: endpoint,
                         requestTimeout: self.streamRequestTimeout,
                         resourceTimeout: self.streamResourceTimeout,
                         systemNetworkSession: self.systemNetworkStreamSession
                     )
-                    let (bytes, response) = try await streamSession.bytes(for: request)
+                    let (bytes, response) = try await streamRoute.session.bytes(for: request)
                     guard let httpResponse = response as? HTTPURLResponse else {
                         throw DomainError.tailscaleUnavailable("未收到有效 HTTP 回應")
                     }
@@ -420,7 +420,7 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                     } else if let urlError = error as? URLError, urlError.code == .cancelled {
                         continuation.finish(throwing: CancellationError())
                     } else {
-                        continuation.finish(throwing: mapTransportError(error))
+                        continuation.finish(throwing: mapTransportError(error, isTailnetRoute: false))
                     }
                 }
             }
@@ -498,7 +498,7 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         request.httpBody = try JSONEncoder().encode(body)
 
         // Resolved before the transport `do` so a refusal surfaces as-is instead of being remapped.
-        let session = try await trustedSession(
+        let route = try await trustedSession(
             for: endpoint,
             requestTimeout: requestTimeout,
             resourceTimeout: requestTimeout * 2,
@@ -507,7 +507,7 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await route.session.data(for: request)
         } catch {
             if error is CancellationError {
                 throw error
@@ -515,7 +515,7 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
             if let urlError = error as? URLError, urlError.code == .cancelled {
                 throw CancellationError()
             }
-            throw mapTransportError(error)
+            throw mapTransportError(error, isTailnetRoute: route.isTailnet)
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -556,12 +556,12 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         requestTimeout: TimeInterval,
         resourceTimeout: TimeInterval,
         systemNetworkSession: URLSession
-    ) async throws -> URLSession {
+    ) async throws -> (session: URLSession, isTailnet: Bool) {
         if let tailnet = await tailnetSession(requestTimeout, resourceTimeout) {
-            return tailnet
+            return (tailnet, true)
         }
         try DaemonTransportPolicyDomain(endpoint: endpoint).authorizeSystemNetworkRoute()
-        return systemNetworkSession
+        return (systemNetworkSession, false)
     }
 
     private func mapConnectError(code: String, message: String, procedure: String = "") -> DomainError {
@@ -591,8 +591,20 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         }
     }
 
-    private func mapTransportError(_ error: Error) -> DomainError {
+    /// - Parameter isTailnetRoute: the request went through the embedded node's loopback proxy. A tailnet session only
+    ///   exists while the node reports running, so a refused, dropped or timed-out connection there points at the
+    ///   node's local sockets (reclaimed by iOS during suspension) and is reported as `tailnetProxyUnreachable`, which
+    ///   lets the caller rebuild the node. Live streams pass false: they are rebuilt by the resume flow instead.
+    private func mapTransportError(_ error: Error, isTailnetRoute: Bool) -> DomainError {
         if let urlError = error as? URLError {
+            if isTailnetRoute {
+                switch urlError.code {
+                case .cannotConnectToHost, .networkConnectionLost, .timedOut:
+                    return .tailnetProxyUnreachable(urlError.localizedDescription)
+                default:
+                    break
+                }
+            }
             switch urlError.code {
             case .timedOut:
                 return .networkTimeout(urlError.localizedDescription)

@@ -18,4 +18,5 @@ struct MockFeatureTailscaleNodeProxy: ITailscaleNodeProxy, Sendable {
         }
     }
     func stop() async {}
+    func rebuild() async -> TailscaleNodeStatusVo { status }
 }

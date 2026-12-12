@@ -8,6 +8,9 @@ final class MockTailscaleNodeProxy: ITailscaleNodeProxy, Sendable {
         var status: TailscaleNodeStatusVo
         var startCallCount = 0
         var stopCallCount = 0
+        var rebuildCallCount = 0
+        /// Every node call in order ("start" / "rebuild"), to check that a rebuild precedes the reconnect.
+        var callLog: [String] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -18,10 +21,13 @@ final class MockTailscaleNodeProxy: ITailscaleNodeProxy, Sendable {
 
     var startCallCount: Int { state.withLock { $0.startCallCount } }
     var stopCallCount: Int { state.withLock { $0.stopCallCount } }
+    var rebuildCallCount: Int { state.withLock { $0.rebuildCallCount } }
+    var callLog: [String] { state.withLock { $0.callLog } }
 
     func start() async -> TailscaleNodeStatusVo {
         state.withLock {
             $0.startCallCount += 1
+            $0.callLog.append("start")
             return $0.status
         }
     }
@@ -40,5 +46,13 @@ final class MockTailscaleNodeProxy: ITailscaleNodeProxy, Sendable {
 
     func stop() async {
         state.withLock { $0.stopCallCount += 1 }
+    }
+
+    func rebuild() async -> TailscaleNodeStatusVo {
+        state.withLock {
+            $0.rebuildCallCount += 1
+            $0.callLog.append("rebuild")
+            return $0.status
+        }
     }
 }

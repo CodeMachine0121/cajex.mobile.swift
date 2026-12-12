@@ -23,6 +23,9 @@ public actor TailscaleNodeProxy: ITailscaleNodeProxy {
     private var node: TailscaleNode?
     private var upTask: Task<Void, Never>?
     private var sessions: [String: URLSession] = [:]
+    /// The rebuild in flight, shared by concurrent `rebuild()` callers and awaited by every other node operation, so
+    /// nothing launches, closes or hands out sessions for a node that is half torn down.
+    private var rebuildTask: Task<Void, Never>?
     #endif
 
     public init(stateDirectoryURL: URL, hostname: String, settleTimeout: TimeInterval = 8) {
@@ -36,6 +39,7 @@ public actor TailscaleNodeProxy: ITailscaleNodeProxy {
 
     public func start() async -> TailscaleNodeStatusVo {
         #if canImport(TailscaleKit)
+        await waitForPendingRebuild()
         sessions.removeAll()
         if node == nil {
             launchNode()
@@ -80,6 +84,7 @@ public actor TailscaleNodeProxy: ITailscaleNodeProxy {
 
     public func stop() async {
         #if canImport(TailscaleKit)
+        await waitForPendingRebuild()
         upTask?.cancel()
         upTask = nil
         sessions.removeAll()
@@ -101,6 +106,7 @@ public actor TailscaleNodeProxy: ITailscaleNodeProxy {
     /// (callers must then refuse any request that is not protected by TLS; see `DaemonTransportPolicyDomain`).
     public func makeSession(requestTimeout: TimeInterval, resourceTimeout: TimeInterval) async -> URLSession? {
         #if canImport(TailscaleKit)
+        await waitForPendingRebuild()
         guard let node, await currentStatus().isRunning else { return nil }
         let cacheKey = "\(requestTimeout)/\(resourceTimeout)"
         if let cached = sessions[cacheKey] {
@@ -111,8 +117,12 @@ public actor TailscaleNodeProxy: ITailscaleNodeProxy {
             configuration.timeoutIntervalForRequest = requestTimeout
             configuration.timeoutIntervalForResource = resourceTimeout
             configuration.waitsForConnectivity = false
+            // Building the configuration suspends; a rebuild that began meanwhile retired this node, so its session
+            // is not cached (it is still returned: the request fails fast and the caller's retry gets the new node).
             let session = URLSession(configuration: configuration)
-            sessions[cacheKey] = session
+            if self.node === node {
+                sessions[cacheKey] = session
+            }
             return session
         } catch {
             status = .failed("無法建立 Tailscale 代理連線：\(error.localizedDescription)")
@@ -123,7 +133,59 @@ public actor TailscaleNodeProxy: ITailscaleNodeProxy {
         #endif
     }
 
+    /// tsnet opens the loopback SOCKS5 listener once per node and TailscaleKit caches its address, so after iOS
+    /// reclaimed that listener during suspension the only way to a working proxy is a new node. The node identity and
+    /// login live in `stateDirectoryURL`, so the new node rejoins the tailnet without asking the user to log in again.
+    ///
+    /// Only a running node is replaced: `tailscale_close` skips tearing down a node whose `up()` never completed, so
+    /// closing one that still waits for login would leave it alive beside its replacement on the same state directory.
+    /// Any other node is simply started.
+    public func rebuild() async -> TailscaleNodeStatusVo {
+        #if canImport(TailscaleKit)
+        if await waitForPendingRebuild() {
+            return await settledStatus()
+        }
+        await refreshStatus()
+        // `refreshStatus()` suspends, so another caller may have begun a rebuild meanwhile: join it instead.
+        if await waitForPendingRebuild() {
+            return await settledStatus()
+        }
+        guard node != nil, status.isRunning else {
+            return await start()
+        }
+        let task = Task { await self.replaceNode() }
+        rebuildTask = task
+        await task.value
+        rebuildTask = nil
+        return await settledStatus()
+        #else
+        return await start()
+        #endif
+    }
+
     #if canImport(TailscaleKit)
+    /// Returns whether a rebuild was in flight (and has now finished).
+    @discardableResult
+    private func waitForPendingRebuild() async -> Bool {
+        guard let rebuildTask else { return false }
+        await rebuildTask.value
+        return true
+    }
+
+    private func replaceNode() async {
+        status = .starting
+        upTask?.cancel()
+        upTask = nil
+        sessions.removeAll()
+        let previousNode = node
+        node = nil
+        // Ignoring a close failure is safe: libtailscale unregisters the handle before closing, so the old node is
+        // unusable whatever the outcome, and its error (closing sockets iOS already reclaimed) leaves nothing for the
+        // caller to act on. The replacement is launched either way so the user is not left without a tailnet path.
+        try? await previousNode?.close()
+        launchNode()
+    }
+
     private func launchNode() {
         status = .starting
         do {
@@ -153,6 +215,9 @@ public actor TailscaleNodeProxy: ITailscaleNodeProxy {
                 } catch is CancellationError {
                     return
                 } catch {
+                    // A rebuild cancels this task and then closes the node, which makes `up()` fail; that failure
+                    // belongs to the discarded node and must not overwrite the status of its replacement.
+                    guard !Task.isCancelled else { return }
                     await self?.recordUpFailure(error)
                 }
             }

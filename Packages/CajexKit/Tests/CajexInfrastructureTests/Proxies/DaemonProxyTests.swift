@@ -80,8 +80,7 @@ struct DaemonProxyTests {
         .init(testDescription: "無效參數（非配對端點）", stub: .response(statusCode: 400, body: Data(#"{"code":"invalid_argument","message":"invalid project id"}"#.utf8)), expected: .invalidArgument("invalid project id")),
         .init(testDescription: "無 Connect 錯誤本文的 403", stub: .response(statusCode: 403, body: Data()), expected: .permissionDenied("權限不足 (HTTP 403)")),
         .init(testDescription: "伺服器錯誤", stub: .response(statusCode: 500, body: Data()), expected: .serverError("HTTP 500")),
-        .init(testDescription: "傳輸逾時", stub: .transportError(.timedOut), expected: .networkTimeout(URLError(.timedOut).localizedDescription)),
-        .init(testDescription: "無法連上主機", stub: .transportError(.cannotConnectToHost), expected: .tailscaleUnavailable(URLError(.cannotConnectToHost).localizedDescription)),
+        .init(testDescription: "經 tailnet 時沒有網路", stub: .transportError(.notConnectedToInternet), expected: .tailscaleUnavailable(URLError(.notConnectedToInternet).localizedDescription)),
     ]
 
     @Test("底層錯誤一律包成領域錯誤", arguments: errorScenarios)
@@ -164,6 +163,43 @@ struct DaemonProxyTests {
             endpoint: try DaemonEndpointVo(rawInput: "\(scenario.scheme)://\(host):41643"),
             proxy: proxy
         )
+    }
+
+    struct TransportErrorScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let isTailnetAvailable: Bool
+        let code: URLError.Code
+        let expected: DomainError
+    }
+
+    static let transportErrorScenarios: [TransportErrorScenario] = [
+        .init(testDescription: "經 tailnet 時本機代理拒絕連線：回報代理失效", isTailnetAvailable: true, code: .cannotConnectToHost,
+              expected: .tailnetProxyUnreachable(URLError(.cannotConnectToHost).localizedDescription)),
+        .init(testDescription: "經 tailnet 時連線中斷：回報代理失效", isTailnetAvailable: true, code: .networkConnectionLost,
+              expected: .tailnetProxyUnreachable(URLError(.networkConnectionLost).localizedDescription)),
+        .init(testDescription: "經 tailnet 時逾時（節點仍回報執行中）：回報代理失效", isTailnetAvailable: true, code: .timedOut,
+              expected: .tailnetProxyUnreachable(URLError(.timedOut).localizedDescription)),
+        .init(testDescription: "走系統網路（TLS）時無法連上主機：回報無法連線", isTailnetAvailable: false, code: .cannotConnectToHost,
+              expected: .tailscaleUnavailable(URLError(.cannotConnectToHost).localizedDescription)),
+        .init(testDescription: "走系統網路（TLS）時逾時：回報網路逾時", isTailnetAvailable: false, code: .timedOut,
+              expected: .networkTimeout(URLError(.timedOut).localizedDescription)),
+    ]
+
+    @Test("傳輸錯誤依路由對應：只有經內嵌節點代理的失敗才視為本機代理失效", arguments: transportErrorScenarios)
+    func mapsTransportErrorsByRoute(scenario: TransportErrorScenario) async throws {
+        let fixture = try makeRoutingFixture(
+            scenario: RoutingScenario(
+                testDescription: scenario.testDescription,
+                scheme: "https",
+                isTailnetAvailable: scenario.isTailnetAvailable,
+                expectedRoute: scenario.isTailnetAvailable ? "tailnet" : "system"
+            ),
+            stub: .transportError(scenario.code)
+        )
+
+        await #expect(throws: scenario.expected) {
+            _ = try await fixture.proxy.listProjects(endpoint: fixture.endpoint, accessToken: "tok")
+        }
     }
 
     @Test("Unary 請求（含 Token 與配對碼）：只走 tailnet 或 TLS，否則拒絕送出", arguments: routingScenarios)

@@ -34,4 +34,18 @@ struct TailscaleNodeProxyTests {
 
         #expect(await proxy.currentStatus() == .stopped)
     }
+
+    @Test("節點尚未連上 tailnet 時，同時多次重建只等同啟動：不提供 tailnet 連線，之後仍可正常停止")
+    func concurrentRebuildOfNodeThatIsNotRunning() async {
+        let proxy = makeProxy()
+
+        async let first = proxy.rebuild()
+        async let second = proxy.rebuild()
+        let statuses = await [first, second]
+
+        #expect(statuses.allSatisfy { !$0.isRunning })
+        #expect(await proxy.makeSession(requestTimeout: 5, resourceTimeout: 10) == nil)
+        await proxy.stop()
+        #expect(await proxy.currentStatus() == .stopped)
+    }
 }
