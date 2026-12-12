@@ -39,6 +39,52 @@ struct PairingPayloadDomainTests {
         #expect(payload.normalizedCode == "123-456")
     }
 
+    struct QRScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let qrURI: String
+        let expectedPreview: PairingPreviewDto
+    }
+
+    static let acceptedQRCodes: [QRScenario] = [
+        .init(testDescription: "Tailscale IPv4",
+              qrURI: "cajex://pair?endpoint=http%3A%2F%2F100.100.7.8%3A41643&code=123-456",
+              expectedPreview: PairingPreviewDto(host: "100.100.7.8", endpoint: "http://100.100.7.8:41643")),
+        .init(testDescription: "MagicDNS 名稱、https",
+              qrURI: "cajex://pair?endpoint=https%3A%2F%2Fmac-mini.tailnet.ts.net%3A8443&code=123456",
+              expectedPreview: PairingPreviewDto(host: "mac-mini.tailnet.ts.net", endpoint: "https://mac-mini.tailnet.ts.net:8443")),
+        .init(testDescription: "Tailscale IPv6",
+              qrURI: "cajex://pair?endpoint=http%3A%2F%2F%5Bfd7a%3A115c%3Aa1e0%3A%3A9%5D%3A41643&code=123-456",
+              expectedPreview: PairingPreviewDto(host: "[fd7a:115c:a1e0::9]", endpoint: "http://[fd7a:115c:a1e0::9]:41643")),
+    ]
+
+    @Test("tailnet 內的 QR 碼可解析，並產生給使用者確認的主機資訊（不含配對碼）", arguments: acceptedQRCodes)
+    func previewsAcceptedQRCode(scenario: QRScenario) throws {
+        let payload = try PairingPayloadDomain(qrURIString: scenario.qrURI)
+        #expect(payload.toPreviewDto() == scenario.expectedPreview)
+    }
+
+    @Test("QR 碼指向 tailnet 外的主機時一律拒絕",
+          arguments: [
+              "cajex://pair?endpoint=https%3A%2F%2Fevil.example.com&code=123-456",
+              "cajex://pair?endpoint=http%3A%2F%2F203.0.113.5%3A41643&code=123-456",
+              "cajex://pair?endpoint=http%3A%2F%2F192.168.1.20%3A41643&code=123-456",
+              "cajex://pair?endpoint=http%3A%2F%2F100.64.0.1%40evil.com&code=123-456",
+              "cajex://pair?endpoint=http%3A%2F%2Fts.net.evil.com&code=123-456",
+              "cajex://pair?endpoint=http%3A%2F%2F100.128.0.1%3A41643&code=123-456",
+          ])
+    func rejectsQRCodeOutsideTailnet(qrURI: String) {
+        #expect(throws: DomainError.self) {
+            _ = try PairingPayloadDomain(qrURIString: qrURI)
+        }
+    }
+
+    @Test("手動輸入 tailnet 外的主機時，即使配對碼正確也拒絕")
+    func rejectsManualEndpointOutsideTailnet() {
+        #expect(throws: DomainError.self) {
+            _ = try PairingPayloadDomain(endpointRaw: "192.168.0.8:41643", codeRaw: "123-456")
+        }
+    }
+
     @Test("非 cajex://pair 的 QR 內容會被拒絕")
     func rejectsForeignQRURI() {
         #expect(throws: DomainError.self) {

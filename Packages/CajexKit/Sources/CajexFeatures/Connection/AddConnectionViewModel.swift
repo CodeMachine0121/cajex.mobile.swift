@@ -4,7 +4,7 @@ import CajexDomain
 import CajexApplication
 
 /// Drives the "新增連線" sheet: embedded Tailscale login state, segmented QR / Manual pairing,
-/// auto-formatted 6-digit `NNN-NNN` pairing code, and `login.tailscale.com` misuse guard.
+/// auto-formatted 6-digit `NNN-NNN` pairing code, tailnet-only endpoint guard, and the confirm-host step for QR pairing.
 @MainActor
 @Observable
 public final class AddConnectionViewModel {
@@ -15,6 +15,9 @@ public final class AddConnectionViewModel {
     public private(set) var isBusy: Bool = false
     public private(set) var errorMessage: String?
     public private(set) var didPair: Bool = false
+    /// The host a scanned QR code points at, waiting for the user to confirm it. Nothing has been sent to it yet.
+    public private(set) var pendingQRPairing: PairingPreviewDto?
+    private var pendingQRURIString: String?
 
     private let connectionUseCase: ConnectionUseCase
     private let connectionViewModel: ConnectionViewModel
@@ -109,7 +112,30 @@ public final class AddConnectionViewModel {
         }
     }
 
-    public func pairFromQRCode(_ qrURIString: String) async {
+    /// Validates a scanned QR code and stages it for confirmation; the Daemon is not contacted until `confirmQRPairing()`.
+    public func reviewScannedQRCode(_ qrURIString: String) {
+        errorMessage = nil
+        do {
+            pendingQRPairing = try connectionUseCase.previewPairing(qrURIString: qrURIString)
+            pendingQRURIString = qrURIString
+        } catch let domainError as DomainError {
+            cancelQRPairing()
+            errorMessage = domainError.userMessage
+        } catch {
+            cancelQRPairing()
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func cancelQRPairing() {
+        pendingQRPairing = nil
+        pendingQRURIString = nil
+    }
+
+    /// Pairs with the host the user just confirmed.
+    public func confirmQRPairing() async {
+        guard let qrURIString = pendingQRURIString else { return }
+        cancelQRPairing()
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }

@@ -30,8 +30,16 @@ public struct DeviceCredentialDomain: Equatable, Sendable {
         return !entity.refreshToken.isEmpty && now < expiresAt
     }
 
+    /// The saved Daemon endpoint. A connection saved before the tailnet-only rule (or tampered with) fails here with
+    /// guidance to delete it and pair again, instead of being contacted.
     public func endpoint() throws -> DaemonEndpointVo {
-        try DaemonEndpointVo(rawInput: entity.endpointURLString)
+        do {
+            return try DaemonEndpointVo(rawInput: entity.endpointURLString)
+        } catch DomainError.invalidEndpoint(let detail) {
+            throw DomainError.invalidEndpoint(
+                "已儲存的連線「\(hostDisplayName)」無法再使用：\(detail)。請在「連線」頁刪除此連線，再重新掃描配對。"
+            )
+        }
     }
 
     public func toEntity() -> DeviceCredential {

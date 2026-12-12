@@ -141,6 +141,82 @@ struct ConnectionUseCaseTests {
         #expect(repository.savedHistory.last?.credentials.first?.endpointURLString == "http://100.64.0.30:41643")
     }
 
+    @Test("掃描 QR 碼後只回傳待確認的主機，不呼叫 Daemon 也不寫入 Keychain")
+    func previewDoesNotContactDaemon() throws {
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository()
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        let preview = try useCase.previewPairing(
+            qrURIString: "cajex://pair?endpoint=http%3A%2F%2F100.64.0.30%3A41643&code=654-321"
+        )
+
+        #expect(preview == PairingPreviewDto(host: "100.64.0.30", endpoint: "http://100.64.0.30:41643"))
+        #expect(daemon.recorded.healthCallCount == 0)
+        #expect(daemon.recorded.pairedCodes.isEmpty)
+        #expect(repository.savedHistory.isEmpty)
+    }
+
+    struct MaliciousPairingScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let qrURI: String
+    }
+
+    static let maliciousPairings: [MaliciousPairingScenario] = [
+        .init(testDescription: "公網網域", qrURI: "cajex://pair?endpoint=https%3A%2F%2Fevil.example.com&code=654-321"),
+        .init(testDescription: "區網 IP", qrURI: "cajex://pair?endpoint=http%3A%2F%2F192.168.1.20%3A41643&code=654-321"),
+        .init(testDescription: "帳號資訊偽裝", qrURI: "cajex://pair?endpoint=http%3A%2F%2F100.64.0.1%40evil.com&code=654-321"),
+    ]
+
+    @Test("QR 碼指向 tailnet 外的主機時，預覽與配對都失敗，且配對碼不會送出", arguments: maliciousPairings)
+    func maliciousQRNeverReachesDaemon(scenario: MaliciousPairingScenario) async {
+        let daemon = MockDaemonProxy { $0.pairResult = .success(makeIssuedSession()) }
+        let repository = MockCredentialRepository()
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        #expect(throws: DomainError.self) {
+            _ = try useCase.previewPairing(qrURIString: scenario.qrURI)
+        }
+        await #expect(throws: DomainError.self) {
+            _ = try await useCase.pair(qrURIString: scenario.qrURI, deviceName: "iPhone")
+        }
+        #expect(daemon.recorded.healthCallCount == 0)
+        #expect(daemon.recorded.pairedCodes.isEmpty)
+        #expect(repository.savedHistory.isEmpty)
+    }
+
+    @Test("早期存下的 tailnet 外連線：不連線、提示刪除後重新配對，且不刪除使用者資料")
+    func legacySavedEndpointOutsideTailnet() async {
+        let legacy = makeCredential(endpoint: "http://192.168.1.10:41643", deviceId: "dev-legacy")
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [legacy]))
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        let status = await useCase.evaluateConnection()
+
+        guard case .tailscaleUnavailable(let reason) = status else {
+            Issue.record("預期 tailscaleUnavailable，實際為 \(status)")
+            return
+        }
+        #expect(reason.contains("重新掃描配對"))
+        #expect(daemon.recorded.healthCallCount == 0)
+        #expect(repository.savedHistory.isEmpty)
+    }
+
+    @Test("早期存下的 tailnet 外連線仍可刪除：不打該主機，只移除本機憑證")
+    func deleteLegacySavedEndpointOutsideTailnet() async throws {
+        let legacy = makeCredential(endpoint: "https://evil.example.com", deviceId: "dev-legacy")
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [legacy, hostA]))
+        let useCase = makeUseCase(daemon: daemon, repository: repository)
+
+        let result = try await useCase.deleteConnection(connectionId: legacy.toDomain().connectionId)
+
+        #expect(!result.isRemoteRevoked)
+        #expect(daemon.recorded.revokedDeviceIds.isEmpty)
+        #expect(repository.savedHistory.last?.credentials == [hostA])
+    }
+
     @Test("配對碼格式錯誤時，不呼叫 Daemon 配對也不寫入 Keychain", arguments: ["12345", "abcdef", "1234567"])
     func pairRejectsInvalidCode(code: String) async {
         let daemon = MockDaemonProxy()

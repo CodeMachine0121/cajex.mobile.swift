@@ -22,6 +22,7 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
         var sendInputDelay: Duration = .zero
         var resizeInputs: [ResizeAgentInputDto] = []
         var agentListSnapshot = AgentListSnapshotDto(agents: [], frozenProjectIds: [])
+        var pairedEndpoints: [String] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -39,6 +40,7 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
     }
 
     func pairDevice(endpoint: DaemonEndpointVo, code: String, deviceName: String, devicePlatform: String) async throws -> IssuedSessionDto {
+        state.withLock { $0.pairedEndpoints.append(endpoint.baseURL.absoluteString) }
         throw DomainError.pairingCodeInvalid
     }
 

@@ -106,7 +106,11 @@ public actor ConnectionUseCase {
 
         let endpoint: DaemonEndpointVo
         do {
-            endpoint = try DaemonEndpointVo(rawInput: targetRaw)
+            if let savedCredential {
+                endpoint = try savedCredential.toDomain().endpoint()
+            } else {
+                endpoint = try DaemonEndpointVo(rawInput: targetRaw)
+            }
         } catch let domainError as DomainError {
             return recordStatusIfCurrent(
                 .tailscaleUnavailable(reason: domainError.userMessage),
@@ -229,7 +233,14 @@ public actor ConnectionUseCase {
         return try await redeemPairing(payload: payload, deviceName: input.deviceName, devicePlatform: input.devicePlatform)
     }
 
+    /// Validates a scanned `cajex://pair?endpoint=...&code=...` QR URI without contacting anyone, returning the host the
+    /// user must confirm before `pair(qrURIString:...)` is called.
+    public nonisolated func previewPairing(qrURIString: String) throws -> PairingPreviewDto {
+        try PairingPayloadDomain(qrURIString: qrURIString).toPreviewDto()
+    }
+
     /// Pairs this iPhone using a scanned `cajex://pair?endpoint=...&code=...` QR URI.
+    /// Call `previewPairing(qrURIString:)` first and let the user confirm the host.
     public func pair(qrURIString: String, deviceName: String, devicePlatform: String = "ios") async throws -> ConnectionStatusVo {
         let payload = try PairingPayloadDomain(qrURIString: qrURIString)
         return try await redeemPairing(payload: payload, deviceName: deviceName, devicePlatform: devicePlatform)

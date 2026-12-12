@@ -35,4 +35,9 @@ public struct PairingPayloadDomain: Equatable, Sendable {
             throw DomainError.invalidPairingPayload("請輸入主機顯示的 6 位數配對碼（例：123-456），或 8 碼配對碼")
         }
     }
+
+    /// What the user must see and confirm before a scanned QR code is redeemed. The pairing code is left out.
+    public func toPreviewDto() -> PairingPreviewDto {
+        PairingPreviewDto(host: endpoint.host, endpoint: endpoint.baseURL.absoluteString)
+    }
 }
