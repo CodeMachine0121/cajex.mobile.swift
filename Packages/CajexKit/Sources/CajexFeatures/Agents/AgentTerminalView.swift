@@ -61,6 +61,7 @@ final class AgentTerminalCoordinator: NSObject {
         terminalView.optionAsMetaKey = true
         // Taps focus the terminal and drags scroll the scrollback; they are not sent to the program as mouse clicks.
         terminalView.allowMouseReporting = false
+        terminalView.preeditPalette = palette
 
         let accessoryBar = TerminalAccessoryBarView(palette: palette) { [weak self, weak terminalView] action in
             guard let self, let terminalView else { return }
@@ -86,6 +87,8 @@ final class AgentTerminalCoordinator: NSObject {
             guard let terminalView else { return }
             switch event {
             case .reset:
+                // The pre-edit was anchored to a screen that is gone; drop it rather than commit it into a new one.
+                terminalView.discardComposition()
                 terminalView.getTerminal().resetToInitialState()
             case .output(let bytes):
                 terminalView.feed(byteArray: ArraySlice(bytes))
