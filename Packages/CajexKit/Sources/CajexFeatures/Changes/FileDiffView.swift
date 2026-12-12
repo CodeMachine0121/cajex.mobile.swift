@@ -2,8 +2,11 @@ import SwiftUI
 import CajexDomain
 
 /// Mobile Unified Diff Viewer backed by `ChangeService/GetFileChange`, `MarkViewed`, and `UnmarkViewed`.
+/// Read-only: it shows code changes and never offers operations that change repository state.
 public struct FileDiffView: View {
     @State private var viewModel: FileDiffViewModel
+    /// Base code size follows Dynamic Type (relative to `.footnote`); the reader can nudge it with A− / A+.
+    @ScaledMetric(relativeTo: .footnote) private var baseCodeFontSize: CGFloat = 13
     private let palette = CajexPalette()
 
     public init(viewModel: FileDiffViewModel) {
@@ -33,21 +36,52 @@ public struct FileDiffView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(palette.barBackground, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         #endif
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Toggle(isOn: Binding(
+                        get: { viewModel.isLineWrapEnabled },
+                        set: { _ in viewModel.toggleLineWrap() }
+                    )) {
+                        Label("自動換行", systemImage: "text.word.spacing")
+                    }
+                    Button {
+                        viewModel.increaseFontSize()
+                    } label: {
+                        Label("放大字體", systemImage: "textformat.size.larger")
+                    }
+                    .disabled(!viewModel.canIncreaseFontSize)
+                    Button {
+                        viewModel.decreaseFontSize()
+                    } label: {
+                        Label("縮小字體", systemImage: "textformat.size.smaller")
+                    }
+                    .disabled(!viewModel.canDecreaseFontSize)
+                    Button {
+                        viewModel.resetFontSize()
+                    } label: {
+                        Label("預設字體大小", systemImage: "arrow.counterclockwise")
+                    }
+                    .disabled(viewModel.fontSizeStep == 0)
+                } label: {
+                    Image(systemName: "textformat.size")
+                        .foregroundStyle(palette.textPrimary)
+                }
+                .accessibilityLabel("顯示設定")
+            }
             if let file = viewModel.currentFile {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         Task { await viewModel.toggleViewed() }
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: file.isViewed ? "checkmark.circle.fill" : "circle")
-                            Text(file.isViewed ? "已閱" : "標記已閱")
-                        }
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(file.isViewed ? palette.emerald : palette.textPrimary)
+                        Image(systemName: file.isViewed ? "checkmark.circle.fill" : "circle")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(file.isViewed ? palette.emerald : palette.textPrimary)
                     }
                     .disabled(viewModel.isTogglingViewed)
+                    .accessibilityLabel(file.isViewed ? "取消已閱" : "標記為已閱")
                 }
             }
         }
@@ -148,30 +182,7 @@ public struct FileDiffView: View {
                     subtitle: "可能為僅重新命名、權限變更或空檔案。"
                 )
             } else {
-                ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(change.sections.enumerated()), id: \.offset) { _, section in
-                            Text(section.hunkHeader)
-                                .font(.caption2.monospaced().weight(.semibold))
-                                .foregroundStyle(palette.cyan)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(palette.diffFold)
-
-                            ScrollView(.horizontal, showsIndicators: true) {
-                                LazyVStack(alignment: .leading, spacing: 0) {
-                                    ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
-                                        diffLineRow(line)
-                                    }
-                                }
-                                .frame(minWidth: 360, alignment: .leading)
-                            }
-                        }
-                    }
-                    .padding(.bottom, 16)
-                }
-                .background(palette.terminal)
+                diffLines(change)
             }
         } else {
             placeholderState(
@@ -182,52 +193,129 @@ public struct FileDiffView: View {
         }
     }
 
-    private func diffLineRow(_ line: DiffLineDto) -> some View {
-        let sign: String
-        let rowBackground: Color
-        let textColor: Color
-        let lineNumber: String
+    /// Code lines of every hunk. Without wrapping, each hunk is one horizontal scroll area so all of its lines
+    /// move together while the line-number gutter stays pinned on the left; with wrapping, rows are fully lazy.
+    private func diffLines(_ change: FileChangeDto) -> some View {
+        let metrics = DiffMetrics(
+            fontSize: min(28, max(9, baseCodeFontSize + CGFloat(viewModel.fontSizeStep))),
+            maxLineNumber: change.sections.reduce(Int32(0)) { partial, section in
+                max(partial, section.oldStart + section.oldCount, section.newStart + section.newCount)
+            }
+        )
+        return GeometryReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(change.sections.enumerated()), id: \.offset) { _, section in
+                        Text(verbatim: section.hunkHeader)
+                            .font(.system(size: metrics.fontSize * 0.85, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(palette.cyan)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(palette.diffFold)
 
+                        if viewModel.isLineWrapEnabled {
+                            ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
+                                let style = lineStyle(line)
+                                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                                    gutterCell(style, metrics: metrics)
+                                    codeText(line, style: style, metrics: metrics)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.trailing, 8)
+                                }
+                                .frame(minHeight: metrics.rowHeight)
+                                .background(style.background)
+                            }
+                        } else {
+                            HStack(alignment: .top, spacing: 0) {
+                                VStack(spacing: 0) {
+                                    ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
+                                        gutterCell(lineStyle(line), metrics: metrics)
+                                            .frame(height: metrics.rowHeight)
+                                            .background(lineStyle(line).background)
+                                    }
+                                }
+                                .overlay(alignment: .trailing) {
+                                    Rectangle().fill(palette.borderHairline).frame(width: 1)
+                                }
+
+                                ScrollView(.horizontal) {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
+                                            let style = lineStyle(line)
+                                            codeText(line, style: style, metrics: metrics)
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                                .padding(.horizontal, 6)
+                                                .frame(
+                                                    minWidth: max(0, proxy.size.width - metrics.gutterWidth - 1),
+                                                    maxWidth: .infinity,
+                                                    minHeight: metrics.rowHeight,
+                                                    maxHeight: metrics.rowHeight,
+                                                    alignment: .leading
+                                                )
+                                                .background(style.background)
+                                        }
+                                    }
+                                }
+                                .scrollIndicators(.visible)
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 16)
+            }
+            .background(palette.terminal)
+        }
+    }
+
+    private func gutterCell(_ style: DiffLineStyle, metrics: DiffMetrics) -> some View {
+        HStack(spacing: 0) {
+            Text(verbatim: style.lineNumber)
+                .foregroundStyle(palette.textMuted)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            Text(verbatim: style.sign)
+                .foregroundStyle(style.textColor)
+                .fontWeight(.bold)
+                .frame(width: metrics.characterWidth * 1.6)
+        }
+        .font(.system(size: metrics.fontSize * 0.85, design: .monospaced))
+        .frame(width: metrics.gutterWidth)
+    }
+
+    private func codeText(_ line: DiffLineDto, style: DiffLineStyle, metrics: DiffMetrics) -> some View {
+        Text(verbatim: line.text.isEmpty ? " " : line.text.replacingOccurrences(of: "\t", with: "    "))
+            .font(.system(size: metrics.fontSize, design: .monospaced))
+            .foregroundStyle(style.textColor)
+    }
+
+    private func lineStyle(_ line: DiffLineDto) -> DiffLineStyle {
         switch line.kind {
         case .added:
-            sign = "+"
-            rowBackground = palette.diffAddSoft
-            textColor = palette.diffAddText
-            lineNumber = line.newNumber > 0 ? "\(line.newNumber)" : ""
+            return DiffLineStyle(
+                sign: "+",
+                lineNumber: line.newNumber > 0 ? "\(line.newNumber)" : "",
+                background: palette.diffAddSoft,
+                textColor: palette.diffAddText
+            )
         case .removed:
-            sign = "-"
-            rowBackground = palette.diffRemSoft
-            textColor = palette.diffRemText
-            lineNumber = line.oldNumber > 0 ? "\(line.oldNumber)" : ""
+            return DiffLineStyle(
+                sign: "-",
+                lineNumber: line.oldNumber > 0 ? "\(line.oldNumber)" : "",
+                background: palette.diffRemSoft,
+                textColor: palette.diffRemText
+            )
         case .unchanged, .unknown:
-            sign = " "
-            rowBackground = Color.clear
-            textColor = palette.textPrimary.opacity(0.9)
             let resolved = line.newNumber > 0 ? line.newNumber : line.oldNumber
-            lineNumber = resolved > 0 ? "\(resolved)" : ""
+            return DiffLineStyle(
+                sign: " ",
+                lineNumber: resolved > 0 ? "\(resolved)" : "",
+                background: Color.clear,
+                textColor: palette.textPrimary.opacity(0.9)
+            )
         }
-
-        return HStack(alignment: .top, spacing: 0) {
-            Text(lineNumber)
-                .font(.caption2.monospaced())
-                .foregroundStyle(palette.textMuted)
-                .frame(width: 42, alignment: .trailing)
-                .padding(.trailing, 8)
-
-            Text(sign)
-                .font(.caption.monospaced().weight(.bold))
-                .foregroundStyle(textColor)
-                .frame(width: 14, alignment: .center)
-
-            Text(line.text.isEmpty ? " " : line.text)
-                .font(.caption.monospaced())
-                .foregroundStyle(textColor)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.trailing, 16)
-        }
-        .padding(.vertical, 2)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(rowBackground)
     }
 
     private var navigationFooter: some View {
@@ -239,7 +327,7 @@ public struct FileDiffView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(viewModel.canGoPrevious ? palette.textPrimary : palette.textMuted)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 8)
                     .background(palette.surfaceElevated)
                     .overlay {
                         RoundedRectangle(cornerRadius: 11)
@@ -259,7 +347,7 @@ public struct FileDiffView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(viewModel.canGoNext ? palette.textPrimary : palette.textMuted)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
                 .background(palette.surfaceElevated)
                 .overlay {
                     RoundedRectangle(cornerRadius: 11)
@@ -270,7 +358,7 @@ public struct FileDiffView: View {
             .disabled(!viewModel.canGoNext)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
         .background(palette.surface)
         .overlay(alignment: .top) {
             Rectangle().fill(palette.borderHairline).frame(height: 1)
@@ -293,5 +381,33 @@ public struct FileDiffView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.terminal)
+    }
+}
+
+/// Presentation of one diff line: gutter number, +/- sign and colors.
+private struct DiffLineStyle {
+    let sign: String
+    let lineNumber: String
+    let background: Color
+    let textColor: Color
+}
+
+/// Layout metrics shared by every row so the pinned gutter and the scrolling code column stay aligned.
+private struct DiffMetrics {
+    let fontSize: CGFloat
+    let maxLineNumber: Int32
+
+    /// Approximate advance of one SF Mono glyph at `fontSize`.
+    var characterWidth: CGFloat {
+        fontSize * 0.6
+    }
+
+    var rowHeight: CGFloat {
+        (fontSize * 1.5).rounded(.up)
+    }
+
+    var gutterWidth: CGFloat {
+        let digits = CGFloat(max(2, String(maxLineNumber).count))
+        return digits * characterWidth * 0.85 + characterWidth * 1.6 + 6
     }
 }

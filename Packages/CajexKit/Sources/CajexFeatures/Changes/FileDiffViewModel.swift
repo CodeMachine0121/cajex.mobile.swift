@@ -4,7 +4,8 @@ import CajexDomain
 import CajexApplication
 
 /// Drives the mobile Unified Diff Viewer (`FileDiffView`), loading real hunks via `ChangeService/GetFileChange`
-/// and toggling `MarkViewed` / `UnmarkViewed` with prev/next file navigation.
+/// and toggling `MarkViewed` / `UnmarkViewed` with prev/next file navigation. Read-only with respect to the
+/// repository: no operation here changes worktree or branch state.
 @MainActor
 @Observable
 public final class FileDiffViewModel {
@@ -14,6 +15,12 @@ public final class FileDiffViewModel {
     public private(set) var isLoading: Bool = false
     public private(set) var isTogglingViewed: Bool = false
     public private(set) var errorMessage: String?
+    /// Reader-only display preferences; they never touch the repository or the Daemon.
+    public private(set) var isLineWrapEnabled: Bool = false
+    public private(set) var fontSizeStep: Int = 0
+
+    /// Allowed range for `fontSizeStep`, in points added to the Dynamic Type–scaled base code size.
+    public let fontSizeStepRange: ClosedRange<Int> = -3...8
 
     public let project: ProjectDto
     public let worktree: WorktreeDto
@@ -43,6 +50,32 @@ public final class FileDiffViewModel {
     public var currentFile: ChangedFileSummaryDto? {
         guard files.indices.contains(currentIndex) else { return nil }
         return files[currentIndex]
+    }
+
+    public var canIncreaseFontSize: Bool {
+        fontSizeStep < fontSizeStepRange.upperBound
+    }
+
+    public var canDecreaseFontSize: Bool {
+        fontSizeStep > fontSizeStepRange.lowerBound
+    }
+
+    public func toggleLineWrap() {
+        isLineWrapEnabled.toggle()
+    }
+
+    public func increaseFontSize() {
+        guard canIncreaseFontSize else { return }
+        fontSizeStep += 1
+    }
+
+    public func decreaseFontSize() {
+        guard canDecreaseFontSize else { return }
+        fontSizeStep -= 1
+    }
+
+    public func resetFontSize() {
+        fontSizeStep = 0
     }
 
     public var canGoPrevious: Bool {

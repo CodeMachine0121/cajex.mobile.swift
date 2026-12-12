@@ -128,4 +128,52 @@ struct FileDiffViewModelTests {
         #expect(viewModel.fileChange == nil)
         #expect(!viewModel.isLoading)
     }
+
+    struct FontSizeScenario: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let increases: Int
+        let decreases: Int
+        let expectedStep: Int
+        let expectedCanIncrease: Bool
+        let expectedCanDecrease: Bool
+    }
+
+    nonisolated static let fontSizeScenarios: [FontSizeScenario] = [
+        .init(testDescription: "未調整時，字體級距為 0 且可放大也可縮小",
+              increases: 0, decreases: 0, expectedStep: 0, expectedCanIncrease: true, expectedCanDecrease: true),
+        .init(testDescription: "放大兩次，字體級距為 +2",
+              increases: 2, decreases: 0, expectedStep: 2, expectedCanIncrease: true, expectedCanDecrease: true),
+        .init(testDescription: "持續放大時，應停在上限 +8 且不可再放大",
+              increases: 20, decreases: 0, expectedStep: 8, expectedCanIncrease: false, expectedCanDecrease: true),
+        .init(testDescription: "持續縮小時，應停在下限 -3 且不可再縮小",
+              increases: 0, decreases: 20, expectedStep: -3, expectedCanIncrease: true, expectedCanDecrease: false),
+    ]
+
+    @Test("調整 Diff 字體大小時，級距受上下限約束", arguments: fontSizeScenarios)
+    func fontSizeStepIsClamped(scenario: FontSizeScenario) {
+        let viewModel = makeViewModel(daemon: MockFeatureDaemonProxy())
+
+        for _ in 0..<scenario.increases { viewModel.increaseFontSize() }
+        for _ in 0..<scenario.decreases { viewModel.decreaseFontSize() }
+
+        #expect(viewModel.fontSizeStep == scenario.expectedStep)
+        #expect(viewModel.canIncreaseFontSize == scenario.expectedCanIncrease)
+        #expect(viewModel.canDecreaseFontSize == scenario.expectedCanDecrease)
+
+        viewModel.resetFontSize()
+        #expect(viewModel.fontSizeStep == 0)
+    }
+
+    @Test("Diff 預設不換行，切換後改為自動換行，再切換回到不換行，且不發任何 RPC")
+    func lineWrapToggles() {
+        let daemon = MockFeatureDaemonProxy()
+        let viewModel = makeViewModel(daemon: daemon)
+
+        #expect(!viewModel.isLineWrapEnabled)
+        viewModel.toggleLineWrap()
+        #expect(viewModel.isLineWrapEnabled)
+        viewModel.toggleLineWrap()
+        #expect(!viewModel.isLineWrapEnabled)
+        #expect(daemon.recorded.requestedFileChangePaths.isEmpty)
+    }
 }
