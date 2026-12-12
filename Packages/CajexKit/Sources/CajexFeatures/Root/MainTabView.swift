@@ -1,92 +1,80 @@
 import SwiftUI
 import CajexDomain
 
-/// Root mobile shell combining the persistent 4-state Tailscale connection banner, main tabs,
-/// and automatic foreground-resume reconnection (`scenePhase`).
+/// Two-tier root shell for Cajex Mobile:
+/// - Tier 1: Multi-Daemon Server Hub (`ConnectionsHomeView`)
+/// - Tier 2: Active Daemon Workspace (`DaemonWorkspaceView`)
+/// Also handles automatic foreground-resume reconnection (`scenePhase`).
 public struct MainTabView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private let connectionViewModel: ConnectionViewModel
     private let addConnectionViewModelFactory: () -> AddConnectionViewModel
     private let projectsViewModel: ProjectsViewModel
-    private let allAgentsViewModel: AgentsViewModel
-    private let agentsViewModelFactory: (ProjectDto) -> AgentsViewModel
-    private let changesViewModelFactory: (ProjectDto) -> ChangesViewModel
+    private let agentsViewModel: AgentsViewModel
+    private let changesViewModel: ChangesViewModel
+    private let palette = CajexPalette()
 
+    @State private var isInWorkspace = false
     @State private var hasBeenInBackground = false
-    @State private var selectedTab: Tab = .connections
-
-    private enum Tab: Hashable {
-        case projects
-        case agents
-        case connections
-    }
 
     public init(
         connectionViewModel: ConnectionViewModel,
         addConnectionViewModelFactory: @escaping () -> AddConnectionViewModel,
         projectsViewModel: ProjectsViewModel,
-        allAgentsViewModel: AgentsViewModel,
-        agentsViewModelFactory: @escaping (ProjectDto) -> AgentsViewModel,
-        changesViewModelFactory: @escaping (ProjectDto) -> ChangesViewModel
+        agentsViewModel: AgentsViewModel,
+        changesViewModel: ChangesViewModel
     ) {
         self.connectionViewModel = connectionViewModel
         self.addConnectionViewModelFactory = addConnectionViewModelFactory
         self.projectsViewModel = projectsViewModel
-        self.allAgentsViewModel = allAgentsViewModel
-        self.agentsViewModelFactory = agentsViewModelFactory
-        self.changesViewModelFactory = changesViewModelFactory
+        self.agentsViewModel = agentsViewModel
+        self.changesViewModel = changesViewModel
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            ConnectionStatusBanner(status: connectionViewModel.status) {
-                Task {
-                    await connectionViewModel.refreshConnection(markReconnecting: true, reason: "手動重新檢查連線...")
-                }
-            }
-            Divider()
-
-            TabView(selection: $selectedTab) {
-                NavigationStack {
-                    ProjectsListView(
-                        viewModel: projectsViewModel,
-                        connectionViewModel: connectionViewModel,
-                        agentsViewModelFactory: agentsViewModelFactory,
-                        changesViewModelFactory: changesViewModelFactory
-                    )
-                }
-                .tabItem {
-                    Label("專案", systemImage: "folder.fill")
-                }
-                .tag(Tab.projects)
-
-                NavigationStack {
-                    AgentsListView(
-                        viewModel: allAgentsViewModel,
-                        connectionViewModel: connectionViewModel
-                    )
-                }
-                .tabItem {
-                    Label("Agents", systemImage: "cpu")
-                }
-                .tag(Tab.agents)
-
+        Group {
+            if isInWorkspace && connectionViewModel.activeConnection != nil {
+                DaemonWorkspaceView(
+                    connectionViewModel: connectionViewModel,
+                    projectsViewModel: projectsViewModel,
+                    agentsViewModel: agentsViewModel,
+                    changesViewModel: changesViewModel,
+                    addConnectionViewModelFactory: addConnectionViewModelFactory,
+                    onReturnToHub: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isInWorkspace = false
+                        }
+                    }
+                )
+            } else {
                 NavigationStack {
                     ConnectionsHomeView(
                         viewModel: connectionViewModel,
                         addConnectionViewModelFactory: addConnectionViewModelFactory,
-                        onPaired: { selectedTab = .projects }
+                        onEnterWorkspace: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isInWorkspace = true
+                            }
+                        }
                     )
+                    #if os(iOS)
+                    .toolbar(.hidden, for: .navigationBar)
+                    #endif
                 }
-                .tabItem {
-                    Label("連線", systemImage: "network")
-                }
-                .tag(Tab.connections)
             }
         }
+        .preferredColorScheme(.dark)
+        .tint(palette.amber)
         .task {
             await connectionViewModel.startMonitoringAndConnect()
+        }
+        .onChange(of: connectionViewModel.status) { _, nextStatus in
+            if case .disconnected = nextStatus {
+                isInWorkspace = false
+            } else if case .unpaired = nextStatus, connectionViewModel.connections.isEmpty {
+                isInWorkspace = false
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {

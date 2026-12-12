@@ -13,13 +13,8 @@ struct CajexMobileApp: App {
                     compositionRoot.makeAddConnectionViewModel()
                 },
                 projectsViewModel: compositionRoot.projectsViewModel,
-                allAgentsViewModel: compositionRoot.allAgentsViewModel,
-                agentsViewModelFactory: { project in
-                    compositionRoot.makeAgentsViewModel(for: project)
-                },
-                changesViewModelFactory: { project in
-                    compositionRoot.makeChangesViewModel(for: project)
-                }
+                agentsViewModel: compositionRoot.agentsViewModel,
+                changesViewModel: compositionRoot.changesViewModel
             )
         }
     }

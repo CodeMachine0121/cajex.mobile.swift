@@ -8,13 +8,14 @@ import CajexApplication
 public final class AgentsViewModel {
     public private(set) var agents: [AgentDto] = []
     public private(set) var frozenProjectIds: Set<String> = []
+    public private(set) var scopedProjectId: String
     public private(set) var isLoading: Bool = false
     public private(set) var isMutating: Bool = false
     public private(set) var errorMessage: String?
+    public private(set) var feedbackMessage: String?
 
     private let agentUseCase: AgentControlUseCase
     private let connectionViewModel: ConnectionViewModel
-    private let scopedProjectId: String
 
     public init(
         agentUseCase: AgentControlUseCase,
@@ -26,9 +27,20 @@ public final class AgentsViewModel {
         self.scopedProjectId = scopedProjectId
     }
 
+    public func isProjectFrozen(_ projectId: String) -> Bool {
+        frozenProjectIds.contains(projectId)
+    }
+
+    public func updateScope(projectId: String) async {
+        guard scopedProjectId != projectId else { return }
+        scopedProjectId = projectId
+        await reload()
+    }
+
     public func reload() async {
         guard connectionViewModel.status.isAuthenticated else {
             agents = []
+            frozenProjectIds = []
             return
         }
         isLoading = true
@@ -47,9 +59,16 @@ public final class AgentsViewModel {
         }
     }
 
-    public func startAgent(projectId: String, name: String, program: String, workingDirectory: String) async -> Bool {
+    public func startAgent(
+        projectId: String,
+        name: String,
+        program: String,
+        permissionLevel: String = "",
+        workingDirectory: String
+    ) async -> AgentDto? {
         isMutating = true
         errorMessage = nil
+        feedbackMessage = nil
         defer { isMutating = false }
 
         do {
@@ -58,24 +77,27 @@ public final class AgentsViewModel {
                     projectId: projectId,
                     name: name,
                     workingDirectory: workingDirectory,
-                    program: program
+                    program: program,
+                    permissionLevel: permissionLevel
                 )
             )
             agents.insert(started, at: 0)
-            return true
+            feedbackMessage = "已啟動 Agent：\(started.name.isEmpty ? started.agentId : started.name)"
+            return started
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
-            return false
+            return nil
         } catch {
             errorMessage = error.localizedDescription
-            return false
+            return nil
         }
     }
 
     public func stopAgent(agentId: String) async {
         isMutating = true
         errorMessage = nil
+        feedbackMessage = nil
         defer { isMutating = false }
 
         do {
@@ -83,6 +105,7 @@ public final class AgentsViewModel {
             if let index = agents.firstIndex(where: { $0.agentId == updated.agentId }) {
                 agents[index] = updated
             }
+            feedbackMessage = "已停止 Agent：\(updated.name.isEmpty ? updated.agentId : updated.name)"
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
@@ -91,13 +114,64 @@ public final class AgentsViewModel {
         }
     }
 
+    public func freezeProject(projectId: String) async {
+        await runFreezeMutation(projectId: projectId, freezeAll: false, freeze: true)
+    }
+
+    public func thawProject(projectId: String) async {
+        await runFreezeMutation(projectId: projectId, freezeAll: false, freeze: false)
+    }
+
+    public func freezeAllProjects() async {
+        await runFreezeMutation(projectId: nil, freezeAll: true, freeze: true)
+    }
+
+    public func thawAllProjects() async {
+        await runFreezeMutation(projectId: nil, freezeAll: true, freeze: false)
+    }
+
+    public func clearFeedback() {
+        errorMessage = nil
+        feedbackMessage = nil
+    }
+
     public func makeDetailViewModel(for agent: AgentDto) -> AgentDetailViewModel {
         AgentDetailViewModel(agent: agent, agentUseCase: agentUseCase, connectionViewModel: connectionViewModel)
+    }
+
+    private func runFreezeMutation(projectId: String?, freezeAll: Bool, freeze: Bool) async {
+        isMutating = true
+        errorMessage = nil
+        feedbackMessage = nil
+        defer { isMutating = false }
+
+        do {
+            let result: ProjectFreezeResultDto
+            if freeze {
+                result = try await agentUseCase.freezeProjects(projectId: projectId, freezeAll: freezeAll)
+                frozenProjectIds.formUnion(result.projectIds)
+                feedbackMessage = freezeAll
+                    ? "已凍結全部專案（影響 \(result.agentCount) 個 Agents）"
+                    : "已凍結專案（影響 \(result.agentCount) 個 Agents）"
+            } else {
+                result = try await agentUseCase.thawProjects(projectId: projectId, thawAll: freezeAll)
+                frozenProjectIds.subtract(result.projectIds)
+                feedbackMessage = freezeAll
+                    ? "已解除全部專案凍結（影響 \(result.agentCount) 個 Agents）"
+                    : "已解除專案凍結（影響 \(result.agentCount) 個 Agents）"
+            }
+            await reload()
+        } catch let domainError as DomainError {
+            errorMessage = domainError.userMessage
+            await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }
 
 /// Manages one Agent's live output stream, automatic foreground/network stream recovery, snapshot sync,
-/// and non-idempotent input delivery.
+/// and non-idempotent input delivery (including Ctrl+C).
 @MainActor
 @Observable
 public final class AgentDetailViewModel {
@@ -202,6 +276,11 @@ public final class AgentDetailViewModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Sends ASCII ETX (`0x03`, Ctrl+C) to interrupt the foreground tool inside the Agent PTY.
+    public func sendControlC() async {
+        await sendTextInput(overrideText: "\u{03}", appendNewline: false)
     }
 
     public func stopAgent() async {

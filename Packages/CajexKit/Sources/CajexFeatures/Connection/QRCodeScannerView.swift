@@ -5,9 +5,9 @@ import SwiftUI
 /// Native iOS camera QR code scanner reading `cajex://pair?endpoint=...&code=...` pairing payloads.
 public struct QRCodeScannerView: UIViewControllerRepresentable {
     public let onScanned: (String) -> Void
-    public let onCancel: () -> Void
+    public let onCancel: (() -> Void)?
 
-    public init(onScanned: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+    public init(onScanned: @escaping (String) -> Void, onCancel: (() -> Void)? = nil) {
         self.onScanned = onScanned
         self.onCancel = onCancel
     }
@@ -32,9 +32,11 @@ public final class QRScannerViewController: UIViewController, @preconcurrency AV
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = UIColor(red: 7 / 255, green: 12 / 255, blue: 23 / 255, alpha: 1)
         configureCaptureSession()
-        configureCloseButton()
+        if onCancel != nil {
+            configureCloseButton()
+        }
     }
 
     public override func viewDidLayoutSubviews() {

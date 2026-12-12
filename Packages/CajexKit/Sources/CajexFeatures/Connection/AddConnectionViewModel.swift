@@ -3,8 +3,8 @@ import Observation
 import CajexDomain
 import CajexApplication
 
-/// Drives the "新增連線" sheet: embedded Tailscale login state, Tailscale host address, 6-digit pairing code,
-/// and QR (`cajex://pair?endpoint=...&code=...`) pairing.
+/// Drives the "新增連線" sheet: embedded Tailscale login state, segmented QR / Manual pairing,
+/// auto-formatted 6-digit `NNN-NNN` pairing code, and `login.tailscale.com` misuse guard.
 @MainActor
 @Observable
 public final class AddConnectionViewModel {
@@ -30,12 +30,56 @@ public final class AddConnectionViewModel {
         connectionViewModel.tailscaleStatus
     }
 
+    public var endpointWarning: String? {
+        let trimmed = endpointInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            _ = try DaemonEndpointVo(rawInput: trimmed)
+            return nil
+        } catch let domainError as DomainError {
+            return domainError.userMessage
+        } catch {
+            return nil
+        }
+    }
+
     public var canSubmit: Bool {
         let codeLength = pairingCodeInput.filter { $0 != "-" && !$0.isWhitespace }.count
         return !isBusy
             && !tailscaleStatus.isLoginRequired
             && !endpointInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && endpointWarning == nil
             && codeLength >= 6
+    }
+
+    /// Formats 6-digit numeric pairing codes into `NNN-NNN` as the user types while preserving 8-char alphanumeric codes.
+    public func updatePairingCode(_ rawValue: String) {
+        let stripped = rawValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "-", with: "")
+            .replacingOccurrences(of: " ", with: "")
+            .uppercased()
+
+        let formatted: String
+        if stripped.allSatisfy(\.isNumber) {
+            let limited = String(stripped.prefix(6))
+            if limited.count > 3 {
+                formatted = "\(limited.prefix(3))-\(limited.dropFirst(3))"
+            } else {
+                formatted = limited
+            }
+        } else {
+            let filtered = String(stripped.filter { $0.isLetter || $0.isNumber }.prefix(8))
+            if filtered.count > 4 {
+                formatted = "\(filtered.prefix(4))-\(filtered.dropFirst(4))"
+            } else {
+                formatted = filtered
+            }
+        }
+
+        if pairingCodeInput != formatted {
+            pairingCodeInput = formatted
+        }
     }
 
     public func reportLoginFailure(_ message: String) {

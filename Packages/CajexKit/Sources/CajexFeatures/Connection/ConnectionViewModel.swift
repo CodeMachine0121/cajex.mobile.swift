@@ -3,8 +3,9 @@ import Observation
 import CajexDomain
 import CajexApplication
 
-/// Drives the four-state connection banner, the embedded Tailscale node status, the saved host connections
-/// (switch / delete), background/network reconnect orchestration, and high-risk Daemon shutdown.
+/// Drives the multi-server connection lifecycle: active server tracking, one-tap server switching,
+/// explicit disconnect vs unpair/remove, embedded Tailscale node status, background/network reconnect,
+/// and high-risk Daemon shutdown.
 @MainActor
 @Observable
 public final class ConnectionViewModel {
@@ -41,6 +42,28 @@ public final class ConnectionViewModel {
         self.defaultDeviceName = defaultDeviceName
     }
 
+    public var activeConnection: SavedConnectionDto? {
+        connections.first(where: \.isActive)
+    }
+
+    public var otherConnections: [SavedConnectionDto] {
+        connections.filter { !$0.isActive }
+    }
+
+    public var daemonVersion: String? {
+        if case .connectedAuthenticated(_, _, let version) = status, !version.isEmpty {
+            return version
+        }
+        return nil
+    }
+
+    public var connectedDeviceName: String? {
+        if case .connectedAuthenticated(_, let deviceName, _) = status, !deviceName.isEmpty {
+            return deviceName
+        }
+        return activeConnection?.deviceName
+    }
+
     public func startMonitoringAndConnect() async {
         startTailscaleObserverIfNeeded()
         startNetworkObserverIfNeeded()
@@ -49,11 +72,17 @@ public final class ConnectionViewModel {
     }
 
     /// Invoked whenever iOS returns from background to foreground or switches between Wi-Fi / 4G / 5G.
+    /// Respects an explicit user disconnect so the app does not reconnect behind the user's back.
     public func handleForegroundOrNetworkResume(detail: String) async {
-        await refreshConnection(markReconnecting: true, reason: detail)
+        guard !status.isDisconnected else { return }
+        await refreshConnection(markReconnecting: true, reason: detail, respectManualDisconnect: true)
     }
 
-    public func refreshConnection(markReconnecting: Bool, reason: String?) async {
+    public func refreshConnection(
+        markReconnecting: Bool,
+        reason: String?,
+        respectManualDisconnect: Bool = false
+    ) async {
         let activeEndpoint = currentKnownEndpoint()
         if markReconnecting, !activeEndpoint.isEmpty {
             status = .reconnecting(endpoint: activeEndpoint, detail: reason ?? "正在重新連線並同步最新狀態...")
@@ -62,7 +91,10 @@ public final class ConnectionViewModel {
         errorMessage = nil
         defer { isBusy = false }
 
-        let nextStatus = await connectionUseCase.evaluateConnection(preferredEndpointRaw: lastEndpoint)
+        let nextStatus = await connectionUseCase.evaluateConnection(
+            preferredEndpointRaw: lastEndpoint,
+            respectManualDisconnect: respectManualDisconnect
+        )
         status = nextStatus
         await reloadConnections()
         if nextStatus.isAuthenticated {
@@ -91,22 +123,76 @@ public final class ConnectionViewModel {
         reconnectEpoch &+= 1
     }
 
-    public func activate(connectionId: String) async {
-        guard connections.first(where: { $0.connectionId == connectionId })?.isActive == false else { return }
+    /// Switches to another saved Daemon Server and connects immediately.
+    /// Returns `true` when the newly selected server is authenticated and ready for workspace entry.
+    @discardableResult
+    public func selectServer(connectionId: String) async -> Bool {
+        let target = connections.first(where: { $0.connectionId == connectionId })
+        if let target {
+            status = .reconnecting(endpoint: target.endpoint, detail: "正在切換並連線至 \(target.host)...")
+        }
         isBusy = true
         errorMessage = nil
         noticeMessage = nil
+        defer { isBusy = false }
+
         do {
-            try await connectionUseCase.activateConnection(connectionId: connectionId)
+            let nextStatus = try await connectionUseCase.selectServer(connectionId: connectionId)
+            status = nextStatus
+            await reloadConnections()
+            if nextStatus.isAuthenticated {
+                reconnectEpoch &+= 1
+                return true
+            }
+            return false
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
+            return false
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
-        isBusy = false
-        await refreshConnection(markReconnecting: true, reason: "正在切換主機連線...")
     }
 
+    public func activate(connectionId: String) async {
+        _ = await selectServer(connectionId: connectionId)
+    }
+
+    /// Explicitly disconnects the active session while preserving the server and Keychain credentials.
+    public func disconnect() async {
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+
+        let disconnectedStatus = await connectionUseCase.disconnect()
+        status = disconnectedStatus
+        noticeMessage = "已中斷與 Daemon Server 的連線，憑證仍保留，可隨時重新連線。"
+        reconnectEpoch &+= 1
+    }
+
+    /// Reconnects the active saved server after an explicit disconnect or transient outage.
+    @discardableResult
+    public func reconnect() async -> Bool {
+        let activeEndpoint = currentKnownEndpoint()
+        if !activeEndpoint.isEmpty {
+            status = .reconnecting(endpoint: activeEndpoint, detail: "正在重新連線至 Daemon Server...")
+        }
+        isBusy = true
+        errorMessage = nil
+        noticeMessage = nil
+        defer { isBusy = false }
+
+        let nextStatus = await connectionUseCase.reconnect(preferredEndpointRaw: lastEndpoint)
+        status = nextStatus
+        await reloadConnections()
+        if nextStatus.isAuthenticated {
+            reconnectEpoch &+= 1
+            return true
+        }
+        return false
+    }
+
+    /// Unpairs and removes a saved Daemon Server (best-effort remote revoke + local Keychain deletion).
     public func delete(connectionId: String) async {
         isBusy = true
         errorMessage = nil
@@ -114,7 +200,7 @@ public final class ConnectionViewModel {
         do {
             let result = try await connectionUseCase.deleteConnection(connectionId: connectionId)
             if let failure = result.remoteFailureMessage {
-                noticeMessage = "已刪除本機連線，但主機端撤銷未完成：\(failure)"
+                noticeMessage = "已移除本機主機與憑證，但遠端撤銷未完成：\(failure)"
             } else {
                 noticeMessage = "已在主機端撤銷此裝置，並清除本機 Keychain 憑證。"
             }
@@ -134,7 +220,9 @@ public final class ConnectionViewModel {
 
         do {
             _ = try await workspaceUseCase.stopDaemon()
-            status = .tailscaleUnavailable(reason: "已向本機 Daemon 送出停止請求")
+            status = .tailscaleUnavailable(reason: "已向遠端 Cajex Daemon 送出停止請求")
+            noticeMessage = "已送出停止遠端 Daemon 指令。"
+            reconnectEpoch &+= 1
         } catch let domainError as DomainError {
             errorMessage = domainError.userMessage
             if case .unauthenticated = domainError {
@@ -143,6 +231,15 @@ public final class ConnectionViewModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func reportTailscaleLoginFailure(_ message: String) {
+        errorMessage = message
+    }
+
+    public func clearFeedback() {
+        errorMessage = nil
+        noticeMessage = nil
     }
 
     public func handleAuthorizationFailureIfNeeded(_ error: Error) async {
@@ -159,8 +256,8 @@ public final class ConnectionViewModel {
                 guard let self else { break }
                 let becameRunning = nodeStatus.isRunning && !self.tailscaleStatus.isRunning
                 self.tailscaleStatus = nodeStatus
-                if becameRunning {
-                    await self.refreshConnection(markReconnecting: false, reason: nil)
+                if becameRunning && !self.status.isDisconnected {
+                    await self.refreshConnection(markReconnecting: false, reason: nil, respectManualDisconnect: true)
                 }
             }
         }
@@ -188,7 +285,9 @@ public final class ConnectionViewModel {
                         )
                     }
                 } else if switched || recovered {
-                    await self.handleForegroundOrNetworkResume(detail: "偵測到網路切換至 \(snapshot.interfaceSummary)，正在重建連線與串流...")
+                    await self.handleForegroundOrNetworkResume(
+                        detail: "偵測到網路切換至 \(snapshot.interfaceSummary)，正在重建連線與串流..."
+                    )
                 }
             }
         }
@@ -198,10 +297,11 @@ public final class ConnectionViewModel {
         switch status {
         case .connectedAuthenticated(let endpoint, _, _),
              .unpaired(let endpoint, _),
-             .reconnecting(let endpoint, _):
-            return endpoint.isEmpty ? lastEndpoint : endpoint
+             .reconnecting(let endpoint, _),
+             .disconnected(let endpoint, _):
+            return endpoint.isEmpty ? (activeConnection?.endpoint ?? lastEndpoint) : endpoint
         case .tailscaleUnavailable:
-            return lastEndpoint
+            return activeConnection?.endpoint ?? lastEndpoint
         }
     }
 }

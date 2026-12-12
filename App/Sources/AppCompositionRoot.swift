@@ -13,11 +13,11 @@ import CajexFeatures
 public final class AppCompositionRoot {
     public let connectionViewModel: ConnectionViewModel
     public let projectsViewModel: ProjectsViewModel
-    public let allAgentsViewModel: AgentsViewModel
+    public let agentsViewModel: AgentsViewModel
+    public let changesViewModel: ChangesViewModel
 
     private let agentUseCase: AgentControlUseCase
     private let workspaceUseCase: ProjectWorkspaceUseCase
-
     private let connectionUseCase: ConnectionUseCase
 
     public init() {
@@ -70,8 +70,12 @@ public final class AppCompositionRoot {
             workspaceUseCase: workspaceUseCase,
             connectionViewModel: connectionVM
         )
-        self.allAgentsViewModel = AgentsViewModel(
+        self.agentsViewModel = AgentsViewModel(
             agentUseCase: agentUseCase,
+            connectionViewModel: connectionVM
+        )
+        self.changesViewModel = ChangesViewModel(
+            workspaceUseCase: workspaceUseCase,
             connectionViewModel: connectionVM
         )
     }
@@ -79,22 +83,6 @@ public final class AppCompositionRoot {
     public func makeAddConnectionViewModel() -> AddConnectionViewModel {
         AddConnectionViewModel(
             connectionUseCase: connectionUseCase,
-            connectionViewModel: connectionViewModel
-        )
-    }
-
-    public func makeAgentsViewModel(for project: ProjectDto) -> AgentsViewModel {
-        AgentsViewModel(
-            agentUseCase: agentUseCase,
-            connectionViewModel: connectionViewModel,
-            scopedProjectId: project.projectId
-        )
-    }
-
-    public func makeChangesViewModel(for project: ProjectDto) -> ChangesViewModel {
-        ChangesViewModel(
-            project: project,
-            workspaceUseCase: workspaceUseCase,
             connectionViewModel: connectionViewModel
         )
     }
