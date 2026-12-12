@@ -163,24 +163,6 @@ public struct AgentDetailView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     quickKeyButton(
-                        title: "✓ Approve (y)",
-                        foreground: palette.emerald,
-                        background: palette.emeraldSoft,
-                        border: palette.emeraldBorder
-                    ) {
-                        Task { await viewModel.sendTextInput(overrideText: "y", appendNewline: true) }
-                    }
-
-                    quickKeyButton(
-                        title: "✕ Reject (n)",
-                        foreground: palette.textPrimary,
-                        background: palette.surfaceElevated,
-                        border: palette.borderHairline
-                    ) {
-                        Task { await viewModel.sendTextInput(overrideText: "n", appendNewline: true) }
-                    }
-
-                    quickKeyButton(
                         title: "Enter ↵",
                         foreground: palette.textPrimary,
                         background: palette.surfaceElevated,
@@ -196,15 +178,6 @@ public struct AgentDetailView: View {
                         border: palette.roseBorder
                     ) {
                         Task { await viewModel.sendControlC() }
-                    }
-
-                    quickKeyButton(
-                        title: "⏹ Stop",
-                        foreground: palette.rose,
-                        background: palette.roseSoft,
-                        border: palette.roseBorder
-                    ) {
-                        showingStopConfirm = true
                     }
                 }
             }
