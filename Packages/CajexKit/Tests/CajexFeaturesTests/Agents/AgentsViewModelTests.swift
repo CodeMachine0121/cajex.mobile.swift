@@ -228,4 +228,113 @@ struct AgentsViewModelTests {
         #expect(resolved?.agentId == "b-lead")
         #expect(viewModel.shownBoardId == "brd-2")
     }
+
+    @Test("深層連結在非同步解析完成前不會被提前消耗，重複觸發不重複執行，且跨專案可正確切換並選取該 Agent 的 Board")
+    func deepLinkConsumedOnlyAfterOpenAgentAndDeduplicated() async {
+        let remoteAgent = AgentDto(
+            agentId: "doc-1",
+            projectId: "docs",
+            name: "docs-lead",
+            workingDirectory: "/docs",
+            program: "codex",
+            status: .running,
+            boardId: "brd-docs",
+            boardName: "migration"
+        )
+        let daemon = MockFeatureDaemonProxy {
+            $0.listBoardsResult = .success([
+                BoardDto(boardId: "", projectId: "p1", name: "Main", createdAtUnixMilli: 0),
+                BoardDto(boardId: "brd-docs", projectId: "docs", name: "migration", createdAtUnixMilli: 100),
+            ])
+            $0.agentListSnapshot = AgentListSnapshotDto(agents: [], frozenProjectIds: [])
+            $0.getAgentResult = .success(remoteAgent)
+            $0.getAgentDelay = .milliseconds(40)
+        }
+        let viewModel = await makeViewModel(daemon: daemon)
+        await viewModel.reload()
+        #expect(viewModel.scopedProjectId == "p1")
+        #expect(viewModel.shownBoardId == "")
+
+        viewModel.enqueueDeepLink(.agent(agentId: "doc-1"))
+        #expect(viewModel.pendingDeepLink == .agent(agentId: "doc-1"))
+
+        async let firstResolution = viewModel.resolvePendingDeepLinkIfReady()
+        // Wait briefly so the first resolution is awaiting GetAgent, then verify link is not yet cleared
+        // and a concurrent trigger (e.g. reconnectEpoch finishing) does not double-run it.
+        try? await Task.sleep(for: .milliseconds(10))
+        #expect(viewModel.pendingDeepLink == .agent(agentId: "doc-1"))
+        let concurrentResolution = await viewModel.resolvePendingDeepLinkIfReady()
+        #expect(concurrentResolution == nil)
+
+        let resolved = await firstResolution
+        #expect(resolved?.agentId == "doc-1")
+        #expect(viewModel.pendingDeepLink == nil)
+        #expect(viewModel.scopedProjectId == "docs")
+        #expect(viewModel.shownBoardId == "brd-docs")
+        #expect(daemon.recorded.getAgentCalls == ["doc-1"])
+
+        // A later trigger after consumption sees live nil state and does nothing.
+        let repeatResolution = await viewModel.resolvePendingDeepLinkIfReady()
+        #expect(repeatResolution == nil)
+        #expect(daemon.recorded.getAgentCalls == ["doc-1"])
+    }
+
+    @Test("ListBoards 失敗或舊版 Daemon 未實作時，仍保留所有 Agent、不顯示錯誤並退回無 Board 選擇器（Main）")
+    func listBoardsFailureFallsBackToMainOnlyWithoutHidingAgents() async {
+        let project = ProjectDto(projectId: "p1", name: "app", rootPath: "/src/app", isOpen: true, currentBranch: "main")
+        let daemon = MockFeatureDaemonProxy {
+            $0.listBoardsResult = .failure(.serverError("unimplemented"))
+            $0.agentListSnapshot = AgentListSnapshotDto(
+                agents: [
+                    AgentDto(agentId: "a1", projectId: "p1", name: "lead", workingDirectory: "/tmp", program: "codex", status: .running),
+                    AgentDto(agentId: "a2", projectId: "p1", name: "done", workingDirectory: "/tmp", program: "codex", status: .exited),
+                ],
+                frozenProjectIds: ["p1"]
+            )
+        }
+        let viewModel = await makeViewModel(daemon: daemon)
+
+        await viewModel.reload()
+
+        #expect(viewModel.errorMessage == nil)
+        #expect(viewModel.boardTabs.isEmpty)
+        #expect(!viewModel.canCloseShownBoard)
+        #expect(viewModel.isProjectFrozen("p1"))
+        #expect(viewModel.activeAgents(matching: .all).map(\.agentId) == ["a1"])
+        #expect(viewModel.endedAgents.map(\.agentId) == ["a2"])
+
+        let startVM = viewModel.makeStartAgentViewModel(for: project)
+        #expect(startVM.boardDisplayName == "Main")
+        #expect(startVM.makeStartInput().board == "")
+    }
+
+    @Test("開啟啟動新 Agent 表單前先重新載入，若原本顯示的 Board 已被其他端關閉則改用存活的 Board 而不偷偷重開")
+    func prepareStartAgentViewModelReloadsBeforeChoosingBoard() async {
+        let project = ProjectDto(projectId: "p1", name: "app", rootPath: "/src/app", isOpen: true, currentBranch: "main")
+        let main = BoardDto(boardId: "", projectId: "p1", name: "Main", createdAtUnixMilli: 0)
+        let search = BoardDto(boardId: "brd-1", projectId: "p1", name: "search", createdAtUnixMilli: 100)
+        let billing = BoardDto(boardId: "brd-2", projectId: "p1", name: "billing", createdAtUnixMilli: 200)
+
+        let daemon = MockFeatureDaemonProxy {
+            $0.listBoardsResult = .success([main, search, billing])
+        }
+        let viewModel = await makeViewModel(daemon: daemon)
+        await viewModel.reload()
+        viewModel.selectBoard(id: "brd-1")
+        #expect(viewModel.shownBoardId == "brd-1")
+
+        // Another client closes "search"; preparing the start sheet reloads and moves right to "billing".
+        daemon.setListBoardsResult(.success([main, billing]))
+        let startVM = await viewModel.prepareStartAgentViewModel(for: project)
+        #expect(viewModel.shownBoardId == "brd-2")
+        #expect(startVM.boardDisplayName == "billing")
+        #expect(startVM.makeStartInput().board == "billing")
+
+        // Another client closes "billing"; preparing the start sheet moves left to "Main" (blank board).
+        daemon.setListBoardsResult(.success([main]))
+        let fallbackStartVM = await viewModel.prepareStartAgentViewModel(for: project)
+        #expect(viewModel.shownBoardId == "")
+        #expect(fallbackStartVM.boardDisplayName == "Main")
+        #expect(fallbackStartVM.makeStartInput().board == "")
+    }
 }

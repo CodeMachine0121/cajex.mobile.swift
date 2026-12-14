@@ -15,14 +15,17 @@ public struct DaemonWorkspaceView: View {
     private let agentsViewModel: AgentsViewModel
     private let changesViewModel: ChangesViewModel
     private let addConnectionViewModelFactory: () -> AddConnectionViewModel
-    private let pendingDeepLink: AppDeepLinkVo?
-    private let onConsumeDeepLink: () -> Void
     private let onReturnToHub: () -> Void
     private let palette = CajexPalette()
 
     private struct AddConnectionPresentation: Identifiable {
         let id = UUID()
         let viewModel: AddConnectionViewModel
+    }
+
+    private struct StartAgentPresentation: Identifiable {
+        let id = UUID()
+        let viewModel: StartAgentViewModel
     }
 
     @State private var selectedTab: WorkspaceTab = .agents
@@ -33,7 +36,7 @@ public struct DaemonWorkspaceView: View {
     @State private var showingServerSwitcher = false
     @State private var showingProjectSwitcher = false
     @State private var showingCommandSheet = false
-    @State private var showingStartAgentSheet = false
+    @State private var startAgentSheet: StartAgentPresentation?
     @State private var showingOpenBoardAlert = false
     @State private var newBoardName = ""
     @State private var pendingCloseBoard: BoardTabVo?
@@ -48,8 +51,6 @@ public struct DaemonWorkspaceView: View {
         agentsViewModel: AgentsViewModel,
         changesViewModel: ChangesViewModel,
         addConnectionViewModelFactory: @escaping () -> AddConnectionViewModel,
-        pendingDeepLink: AppDeepLinkVo? = nil,
-        onConsumeDeepLink: @escaping () -> Void = {},
         onReturnToHub: @escaping () -> Void
     ) {
         self.connectionViewModel = connectionViewModel
@@ -57,8 +58,6 @@ public struct DaemonWorkspaceView: View {
         self.agentsViewModel = agentsViewModel
         self.changesViewModel = changesViewModel
         self.addConnectionViewModelFactory = addConnectionViewModelFactory
-        self.pendingDeepLink = pendingDeepLink
-        self.onConsumeDeepLink = onConsumeDeepLink
         self.onReturnToHub = onReturnToHub
     }
 
@@ -139,8 +138,11 @@ public struct DaemonWorkspaceView: View {
             await syncWorkspace(force: false)
             await handlePendingDeepLinkIfReady()
         }
-        .task(id: pendingDeepLink) {
-            await handlePendingDeepLinkIfReady()
+        .onChange(of: agentsViewModel.pendingDeepLink) { _, nextLink in
+            guard nextLink != nil else { return }
+            Task {
+                await handlePendingDeepLinkIfReady()
+            }
         }
         .onChange(of: connectionViewModel.activeConnection?.connectionId) { _, _ in
             resetNavigationPaths()
@@ -197,12 +199,10 @@ public struct DaemonWorkspaceView: View {
                 onDismiss: { showingCommandSheet = false }
             )
         }
-        .sheet(isPresented: $showingStartAgentSheet) {
-            if let project = projectsViewModel.activeProject, agentsViewModel.canStartAgent(in: project) {
-                StartAgentView(viewModel: agentsViewModel.makeStartAgentViewModel(for: project)) {
-                    showingStartAgentSheet = false
-                    selectedTab = .agents
-                }
+        .sheet(item: $startAgentSheet) { presentation in
+            StartAgentView(viewModel: presentation.viewModel) {
+                startAgentSheet = nil
+                selectedTab = .agents
             }
         }
         .sheet(item: $addConnectionSheet) { presentation in
@@ -405,14 +405,7 @@ public struct DaemonWorkspaceView: View {
     }
 
     private func handlePendingDeepLinkIfReady() async {
-        guard connectionViewModel.status.isAuthenticated,
-              case .agent(let agentId) = pendingDeepLink
-        else {
-            return
-        }
-        onConsumeDeepLink()
-
-        guard let targetAgent = await agentsViewModel.openAgent(agentId: agentId) else {
+        guard let targetAgent = await agentsViewModel.resolvePendingDeepLinkIfReady() else {
             return
         }
         if !targetAgent.projectId.isEmpty && projectsViewModel.activeProject?.projectId != targetAgent.projectId {
@@ -452,7 +445,13 @@ public struct DaemonWorkspaceView: View {
         showingCommandSheet = false
         switch action {
         case .startAgent:
-            showingStartAgentSheet = true
+            guard let project = projectsViewModel.activeProject, agentsViewModel.canStartAgent(in: project) else {
+                return
+            }
+            Task {
+                let startVM = await agentsViewModel.prepareStartAgentViewModel(for: project)
+                startAgentSheet = StartAgentPresentation(viewModel: startVM)
+            }
         case .openBoard:
             newBoardName = ""
             showingOpenBoardAlert = true

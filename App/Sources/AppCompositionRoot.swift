@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -14,13 +13,11 @@ import CajexFeatures
 /// Composition Root: the single place in the iOS app that knows concrete Infrastructure implementations
 /// and wires Infrastructure -> Application UseCases -> SwiftUI Features.
 @MainActor
-@Observable
 public final class AppCompositionRoot {
     public let connectionViewModel: ConnectionViewModel
     public let projectsViewModel: ProjectsViewModel
     public let agentsViewModel: AgentsViewModel
     public let changesViewModel: ChangesViewModel
-    public private(set) var pendingDeepLink: AppDeepLinkVo?
 
     private let agentUseCase: AgentControlUseCase
     private let workspaceUseCase: ProjectWorkspaceUseCase
@@ -88,18 +85,15 @@ public final class AppCompositionRoot {
             connectionViewModel: connectionVM
         )
         #if canImport(UserNotifications)
-        let delegate = NotificationDeepLinkDelegate { [weak self] link in
+        let agentsVM = self.agentsViewModel
+        let delegate = NotificationDeepLinkDelegate { link in
             Task { @MainActor in
-                self?.pendingDeepLink = link
+                agentsVM.enqueueDeepLink(link)
             }
         }
         self.notificationDelegate = delegate
         UNUserNotificationCenter.current().delegate = delegate
         #endif
-    }
-
-    public func consumePendingDeepLink() {
-        pendingDeepLink = nil
     }
 
     public func makeAddConnectionViewModel() -> AddConnectionViewModel {

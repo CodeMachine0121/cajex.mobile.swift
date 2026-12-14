@@ -9,9 +9,15 @@ public struct AgentsListView: View {
     private let scopedProject: ProjectDto?
     private let palette = CajexPalette()
 
+    private struct StartAgentPresentation: Identifiable {
+        let id = UUID()
+        let viewModel: StartAgentViewModel
+    }
+
     @State private var filter: AgentListFilterVo = .all
     @State private var showingEnded = false
-    @State private var showingStartSheet = false
+    @State private var startAgentSheet: StartAgentPresentation?
+    @State private var isPreparingStartSheet = false
     @State private var showingOpenBoardAlert = false
     @State private var newBoardName = ""
     @State private var pendingCloseBoard: BoardTabVo?
@@ -46,10 +52,20 @@ public struct AgentsListView: View {
                    connectionViewModel.status.isAuthenticated,
                    viewModel.canStartAgent(in: scopedProject) {
                     Button {
-                        showingStartSheet = true
+                        guard !isPreparingStartSheet else { return }
+                        isPreparingStartSheet = true
+                        Task {
+                            defer { isPreparingStartSheet = false }
+                            let startVM = await viewModel.prepareStartAgentViewModel(for: scopedProject)
+                            startAgentSheet = StartAgentPresentation(viewModel: startVM)
+                        }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "plus")
+                            if isPreparingStartSheet {
+                                ProgressView().tint(palette.onAmber)
+                            } else {
+                                Image(systemName: "plus")
+                            }
                             Text("啟動新 Agent（\(scopedProject.name)）")
                         }
                         .font(.subheadline.weight(.bold))
@@ -59,7 +75,7 @@ public struct AgentsListView: View {
                         .background(palette.amber)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
-                    .disabled(viewModel.isMutating)
+                    .disabled(viewModel.isMutating || isPreparingStartSheet)
                 }
 
                 if !connectionViewModel.status.isAuthenticated {
@@ -125,11 +141,9 @@ public struct AgentsListView: View {
                 connectionViewModel: connectionViewModel
             )
         }
-        .sheet(isPresented: $showingStartSheet) {
-            if let scopedProject, viewModel.canStartAgent(in: scopedProject) {
-                StartAgentView(viewModel: viewModel.makeStartAgentViewModel(for: scopedProject)) {
-                    showingStartSheet = false
-                }
+        .sheet(item: $startAgentSheet) { presentation in
+            StartAgentView(viewModel: presentation.viewModel) {
+                startAgentSheet = nil
             }
         }
         .confirmationDialog(

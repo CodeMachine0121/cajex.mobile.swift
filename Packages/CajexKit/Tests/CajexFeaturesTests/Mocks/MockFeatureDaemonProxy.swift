@@ -18,6 +18,8 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
         var streamedOutputChunks: [Data] = []
         var agentStatus: AgentStatusVo = .running
         var getAgentResult: Result<AgentDto, DomainError>?
+        var getAgentDelay: Duration = .zero
+        var getAgentCalls: [String] = []
         var sentInputs: [SendAgentInputDto] = []
         /// Each `SendInput` call waits this long before returning, to model a slow mobile link.
         var sendInputDelay: Duration = .zero
@@ -47,6 +49,10 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
     }
 
     var recorded: State { state.withLock { $0 } }
+
+    func setListBoardsResult(_ result: Result<[BoardDto], DomainError>) {
+        state.withLock { $0.listBoardsResult = result }
+    }
 
     func checkHealth(endpoint: DaemonEndpointVo) async throws -> DaemonHealthDto {
         DaemonHealthDto(serving: true, version: "1.2.0", processId: 42)
@@ -112,7 +118,14 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
     }
 
     func getAgent(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) async throws -> AgentDto {
-        try state.withLock {
+        let delay = state.withLock {
+            $0.getAgentCalls.append(agentId)
+            return $0.getAgentDelay
+        }
+        if delay > .zero {
+            try await Task.sleep(for: delay)
+        }
+        return try state.withLock {
             if let configured = $0.getAgentResult {
                 return try configured.get()
             }

@@ -13,30 +13,23 @@ public struct MainTabView: View {
     private let projectsViewModel: ProjectsViewModel
     private let agentsViewModel: AgentsViewModel
     private let changesViewModel: ChangesViewModel
-    private let incomingDeepLink: AppDeepLinkVo?
-    private let onConsumeIncomingDeepLink: () -> Void
     private let palette = CajexPalette()
 
     @State private var isInWorkspace = false
     @State private var hasBeenInBackground = false
-    @State private var pendingDeepLink: AppDeepLinkVo?
 
     public init(
         connectionViewModel: ConnectionViewModel,
         addConnectionViewModelFactory: @escaping () -> AddConnectionViewModel,
         projectsViewModel: ProjectsViewModel,
         agentsViewModel: AgentsViewModel,
-        changesViewModel: ChangesViewModel,
-        incomingDeepLink: AppDeepLinkVo? = nil,
-        onConsumeIncomingDeepLink: @escaping () -> Void = {}
+        changesViewModel: ChangesViewModel
     ) {
         self.connectionViewModel = connectionViewModel
         self.addConnectionViewModelFactory = addConnectionViewModelFactory
         self.projectsViewModel = projectsViewModel
         self.agentsViewModel = agentsViewModel
         self.changesViewModel = changesViewModel
-        self.incomingDeepLink = incomingDeepLink
-        self.onConsumeIncomingDeepLink = onConsumeIncomingDeepLink
     }
 
     public var body: some View {
@@ -48,10 +41,6 @@ public struct MainTabView: View {
                     agentsViewModel: agentsViewModel,
                     changesViewModel: changesViewModel,
                     addConnectionViewModelFactory: addConnectionViewModelFactory,
-                    pendingDeepLink: pendingDeepLink,
-                    onConsumeDeepLink: {
-                        pendingDeepLink = nil
-                    },
                     onReturnToHub: {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             isInWorkspace = false
@@ -83,16 +72,14 @@ public struct MainTabView: View {
         }
         .onOpenURL { url in
             if let link = AppDeepLinkVo(url: url) {
-                pendingDeepLink = link
+                agentsViewModel.enqueueDeepLink(link)
                 if connectionViewModel.status.isAuthenticated && connectionViewModel.activeConnection != nil {
                     isInWorkspace = true
                 }
             }
         }
-        .task(id: incomingDeepLink) {
-            guard let nextLink = incomingDeepLink else { return }
-            pendingDeepLink = nextLink
-            onConsumeIncomingDeepLink()
+        .onChange(of: agentsViewModel.pendingDeepLink) { _, nextLink in
+            guard nextLink != nil else { return }
             if connectionViewModel.status.isAuthenticated && connectionViewModel.activeConnection != nil {
                 isInWorkspace = true
             }
@@ -102,7 +89,7 @@ public struct MainTabView: View {
             case .disconnected, .unpaired:
                 isInWorkspace = false
             case .connectedAuthenticated:
-                if pendingDeepLink != nil && connectionViewModel.activeConnection != nil {
+                if agentsViewModel.pendingDeepLink != nil && connectionViewModel.activeConnection != nil {
                     isInWorkspace = true
                 }
             case .reconnecting, .tailscaleUnavailable:

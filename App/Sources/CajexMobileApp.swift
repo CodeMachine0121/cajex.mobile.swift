@@ -14,11 +14,7 @@ struct CajexMobileApp: App {
                 },
                 projectsViewModel: compositionRoot.projectsViewModel,
                 agentsViewModel: compositionRoot.agentsViewModel,
-                changesViewModel: compositionRoot.changesViewModel,
-                incomingDeepLink: compositionRoot.pendingDeepLink,
-                onConsumeIncomingDeepLink: {
-                    compositionRoot.consumePendingDeepLink()
-                }
+                changesViewModel: compositionRoot.changesViewModel
             )
         }
     }

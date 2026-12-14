@@ -13,8 +13,10 @@ public final class AgentsViewModel {
     public private(set) var isMutating: Bool = false
     public private(set) var errorMessage: String?
     public private(set) var feedbackMessage: String?
+    public private(set) var pendingDeepLink: AppDeepLinkVo?
 
     private var boardTabsDomain = BoardTabsDomain()
+    private var isResolvingDeepLink = false
     private let agentUseCase: AgentControlUseCase
     private let connectionViewModel: ConnectionViewModel
 
@@ -95,6 +97,39 @@ public final class AgentsViewModel {
         boardTabsDomain = boardTabsDomain.selectingBoard(for: agent)
     }
 
+    /// Queues an incoming deep link or notification target until the workspace is authenticated and ready to navigate.
+    public func enqueueDeepLink(_ deepLink: AppDeepLinkVo) {
+        pendingDeepLink = deepLink
+    }
+
+    /// Resolves any queued deep link against the live `pendingDeepLink` state, consuming it only after `openAgent`
+    /// completes so clearing the link cannot cancel the in-flight `GetAgent` / `reload()` requests and repeated triggers
+    /// (e.g. `reconnectEpoch` finishing after `onChange`) never process the same link twice.
+    public func resolvePendingDeepLinkIfReady() async -> AgentDto? {
+        guard connectionViewModel.status.isAuthenticated, !isResolvingDeepLink else {
+            return nil
+        }
+        isResolvingDeepLink = true
+        defer { isResolvingDeepLink = false }
+
+        var latestResolved: AgentDto?
+        while let link = pendingDeepLink {
+            guard !Task.isCancelled else { break }
+            switch link {
+            case .agent(let agentId):
+                let resolved = await openAgent(agentId: agentId)
+                guard !Task.isCancelled else { break }
+                if pendingDeepLink == link {
+                    pendingDeepLink = nil
+                }
+                if let resolved {
+                    latestResolved = resolved
+                }
+            }
+        }
+        return latestResolved
+    }
+
     /// Resolves an agent by id (from the current list or via `GetAgent`), ensures its project and Boards are loaded,
     /// selects its Board, and returns the resolved agent for navigation (e.g. from a deep link or notification).
     public func openAgent(agentId: String) async -> AgentDto? {
@@ -159,12 +194,30 @@ public final class AgentsViewModel {
         do {
             if !targetProjectId.isEmpty {
                 async let snapshotTask = agentUseCase.listAgents(projectId: targetProjectId)
-                async let boardsTask = agentUseCase.listBoards(projectId: targetProjectId)
-                let (snapshot, fetchedBoards) = try await (snapshotTask, boardsTask)
+                async let boardsResultTask: Result<[BoardDto], Error> = {
+                    do {
+                        return .success(try await agentUseCase.listBoards(projectId: targetProjectId))
+                    } catch {
+                        return .failure(error)
+                    }
+                }()
+                let snapshot = try await snapshotTask
+                let boardsResult = await boardsResultTask
                 guard scopedProjectId == targetProjectId else { return }
                 agents = snapshot.agents
                 frozenProjectIds = Set(snapshot.frozenProjectIds)
-                boardTabsDomain = boardTabsDomain.applying(boards: fetchedBoards)
+                switch boardsResult {
+                case .success(let fetchedBoards):
+                    boardTabsDomain = boardTabsDomain.applying(boards: fetchedBoards)
+                case .failure(let boardError):
+                    if boardError is CancellationError {
+                        return
+                    }
+                    if let domainError = boardError as? DomainError {
+                        await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
+                    }
+                    boardTabsDomain = BoardTabsDomain()
+                }
             } else {
                 let snapshot = try await agentUseCase.listAgents(projectId: "")
                 guard scopedProjectId == targetProjectId else { return }
@@ -346,6 +399,13 @@ public final class AgentsViewModel {
             }
             return self.errorMessage ?? "無法啟動 Agent，請檢查 Daemon 狀態後再試。"
         }
+    }
+
+    /// Reloads agents and Boards before presenting the Start Agent sheet so a Board closed by another client
+    /// is never silently re-opened by `StartAgentRequest.board`.
+    public func prepareStartAgentViewModel(for project: ProjectDto) async -> StartAgentViewModel {
+        await reload()
+        return makeStartAgentViewModel(for: project)
     }
 
     private func runFreezeMutation(projectId: String?, freezeAll: Bool, freeze: Bool) async {
