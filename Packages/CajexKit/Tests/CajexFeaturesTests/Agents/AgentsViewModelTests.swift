@@ -66,7 +66,53 @@ struct AgentsViewModelTests {
     @Test("只有已開啟的專案才提供啟動 Agent 入口", arguments: startScenarios)
     func canStartAgent(scenario: StartScenario) async {
         let viewModel = await makeViewModel()
+        await viewModel.reload()
         #expect(viewModel.canStartAgent(in: scenario.project) == scenario.expected)
+    }
+
+    @Test("專案沒有任何 Board 時，不提供啟動 Agent 入口，也不顯示沒有 Board 的舊 Agent")
+    func noBoardsOffersNoStartAndHidesBoardlessAgents() async {
+        let project = ProjectDto(projectId: "p1", name: "app", rootPath: "/src/app", isOpen: true, currentBranch: "main")
+        let daemon = MockFeatureDaemonProxy {
+            $0.listBoardsResult = .success([])
+            $0.agentListSnapshot = AgentListSnapshotDto(
+                agents: [AgentDto(agentId: "legacy", projectId: "p1", name: "legacy", workingDirectory: "/tmp", program: "codex", status: .running)],
+                frozenProjectIds: []
+            )
+        }
+        let viewModel = await makeViewModel(daemon: daemon)
+        await viewModel.reload()
+
+        #expect(viewModel.boardTabs.isEmpty)
+        #expect(viewModel.shownBoard == nil)
+        #expect(!viewModel.canStartAgent(in: project))
+        #expect(!viewModel.canCloseShownBoard)
+        #expect(viewModel.activeAgents(matching: .all).isEmpty)
+        #expect(viewModel.totalRunningAgentsCount == 1)
+    }
+
+    @Test("重新載入時會帶入其他端（桌面 TUI、CLI）新開的 Board，並可切換過去")
+    func reloadPicksUpBoardsOpenedElsewhere() async {
+        let work = BoardDto(boardId: "brd-work", projectId: "p1", name: "work", createdAtUnixMilli: 100)
+        let desktop = BoardDto(boardId: "brd-desk", projectId: "p1", name: "desktop", createdAtUnixMilli: 200)
+        let daemon = MockFeatureDaemonProxy {
+            $0.listBoardsResult = .success([work])
+            $0.agentListSnapshot = AgentListSnapshotDto(
+                agents: [AgentDto(agentId: "d1", projectId: "p1", name: "desk-lead", workingDirectory: "/tmp", program: "codex", status: .running, boardId: "brd-desk", boardName: "desktop")],
+                frozenProjectIds: []
+            )
+        }
+        let viewModel = await makeViewModel(daemon: daemon)
+        await viewModel.reload()
+        #expect(viewModel.boards.map(\.name) == ["work"])
+
+        daemon.setListBoardsResult(.success([work, desktop]))
+        await viewModel.reload()
+        #expect(viewModel.boards.map(\.name) == ["work", "desktop"])
+        #expect(viewModel.shownBoardId == "brd-work")
+
+        viewModel.selectBoard(id: "brd-desk")
+        #expect(viewModel.activeAgents(matching: .all).map(\.agentId) == ["d1"])
     }
 
     struct ListScenario: Sendable, CustomTestStringConvertible {
@@ -118,7 +164,7 @@ struct AgentsViewModelTests {
     @Test("Agent 清單預設只顯示進行中的 Agent，已結束的分開列出", arguments: listScenarios)
     func partitionsActiveAndEnded(scenario: ListScenario) async {
         let agents = scenario.statuses.enumerated().map { index, status in
-            AgentDto(agentId: "a\(index)", projectId: "p1", name: "a\(index)", workingDirectory: "/tmp", program: "codex", status: status)
+            AgentDto(agentId: "a\(index)", projectId: "p1", name: "a\(index)", workingDirectory: "/tmp", program: "codex", status: status, boardId: "brd-work", boardName: "work")
         }
         let daemon = MockFeatureDaemonProxy {
             $0.agentListSnapshot = AgentListSnapshotDto(agents: agents, frozenProjectIds: [])
@@ -136,13 +182,12 @@ struct AgentsViewModelTests {
         let project = ProjectDto(projectId: "p1", name: "app", rootPath: "/src/app", isOpen: true, currentBranch: "main")
         let daemon = MockFeatureDaemonProxy {
             $0.listBoardsResult = .success([
-                BoardDto(boardId: "", projectId: "p1", name: "Main", createdAtUnixMilli: 0),
                 BoardDto(boardId: "brd-1", projectId: "p1", name: "search", createdAtUnixMilli: 100),
                 BoardDto(boardId: "brd-2", projectId: "p1", name: "billing", createdAtUnixMilli: 200),
             ])
             $0.agentListSnapshot = AgentListSnapshotDto(
                 agents: [
-                    AgentDto(agentId: "m1", projectId: "p1", name: "main-lead", workingDirectory: "/tmp", program: "codex", status: .running, boardId: "", boardName: "Main"),
+                    AgentDto(agentId: "m1", projectId: "p1", name: "legacy-main", workingDirectory: "/tmp", program: "codex", status: .running, boardId: "", boardName: ""),
                     AgentDto(agentId: "s1", projectId: "p1", name: "search-lead", workingDirectory: "/tmp", program: "codex", status: .running, boardId: "brd-1", boardName: "search"),
                     AgentDto(agentId: "s2", projectId: "p1", name: "search-done", workingDirectory: "/tmp", program: "codex", status: .exited, exitCode: 0, exitReason: .processExited, boardId: "brd-1", boardName: "search"),
                     AgentDto(agentId: "b1", projectId: "p1", name: "billing-done", workingDirectory: "/tmp", program: "codex", status: .exited, exitCode: 1, exitReason: .processExited, boardId: "brd-2", boardName: "billing"),
@@ -153,11 +198,13 @@ struct AgentsViewModelTests {
         let viewModel = await makeViewModel(daemon: daemon)
         await viewModel.reload()
 
-        #expect(viewModel.boardTabs.map(\.displayLabel) == ["Main 1", "search 1", "billing ✓"])
+        #expect(viewModel.boardTabs.map(\.displayLabel) == ["search 1", "billing ✓"])
         #expect(viewModel.boardTabs.first(where: { $0.boardId == "brd-2" })?.hasWarning == true)
-        #expect(viewModel.activeAgents(matching: .all).map(\.agentId) == ["m1"])
-        #expect(viewModel.endedAgents.isEmpty)
-        #expect(!viewModel.canCloseShownBoard)
+        #expect(viewModel.shownBoardId == "brd-1")
+
+        viewModel.selectBoard(id: "brd-2")
+        #expect(viewModel.activeAgents(matching: .all).isEmpty)
+        #expect(viewModel.endedAgents.map(\.agentId) == ["b1"])
 
         viewModel.selectBoard(id: "brd-1")
         #expect(viewModel.activeAgents(matching: .all).map(\.agentId) == ["s1"])
@@ -171,11 +218,10 @@ struct AgentsViewModelTests {
         #expect(daemon.recorded.startedAgentInputs.first?.board == "search")
     }
 
-    @Test("開啟與關閉 Board：開啟後立即切換顯示；關閉以 boardId 呼叫並拒絕關閉 Main")
+    @Test("開啟與關閉 Board：開啟後立即切換顯示；關閉以 boardId 呼叫並拒絕空的 boardId")
     func openAndCloseBoardBehaviour() async {
         let daemon = MockFeatureDaemonProxy {
             $0.listBoardsResult = .success([
-                BoardDto(boardId: "", projectId: "p1", name: "Main", createdAtUnixMilli: 0),
                 BoardDto(boardId: "brd-1", projectId: "p1", name: "search", createdAtUnixMilli: 100),
             ])
             $0.openBoardResult = .success(BoardDto(boardId: "brd-2", projectId: "p1", name: "release", createdAtUnixMilli: 200))
@@ -187,10 +233,10 @@ struct AgentsViewModelTests {
         let opened = await viewModel.openBoard(name: "  release  ")
         #expect(opened?.boardId == "brd-2")
         #expect(viewModel.shownBoardId == "brd-2")
-        #expect(viewModel.boards.map(\.name) == ["Main", "search", "release"])
+        #expect(viewModel.boards.map(\.name) == ["search", "release"])
 
-        let closedMain = await viewModel.closeBoard(boardId: "")
-        #expect(!closedMain)
+        let closedBlank = await viewModel.closeBoard(boardId: "")
+        #expect(!closedBlank)
         #expect(daemon.recorded.closeBoardCalls.isEmpty)
 
         let closedRelease = await viewModel.closeBoard(boardId: "brd-2")
@@ -213,7 +259,7 @@ struct AgentsViewModelTests {
         )
         let daemon = MockFeatureDaemonProxy {
             $0.listBoardsResult = .success([
-                BoardDto(boardId: "", projectId: "p1", name: "Main", createdAtUnixMilli: 0),
+                BoardDto(boardId: "brd-1", projectId: "p1", name: "search", createdAtUnixMilli: 100),
                 BoardDto(boardId: "brd-2", projectId: "p1", name: "billing", createdAtUnixMilli: 200),
             ])
             $0.agentListSnapshot = AgentListSnapshotDto(agents: [], frozenProjectIds: [])
@@ -221,7 +267,7 @@ struct AgentsViewModelTests {
         }
         let viewModel = await makeViewModel(daemon: daemon)
         await viewModel.reload()
-        #expect(viewModel.shownBoardId == "")
+        #expect(viewModel.shownBoardId == "brd-1")
 
         let resolved = await viewModel.openAgent(agentId: "b-lead")
 
@@ -243,7 +289,7 @@ struct AgentsViewModelTests {
         )
         let daemon = MockFeatureDaemonProxy {
             $0.listBoardsResult = .success([
-                BoardDto(boardId: "", projectId: "p1", name: "Main", createdAtUnixMilli: 0),
+                BoardDto(boardId: "brd-work", projectId: "p1", name: "work", createdAtUnixMilli: 50),
                 BoardDto(boardId: "brd-docs", projectId: "docs", name: "migration", createdAtUnixMilli: 100),
             ])
             $0.agentListSnapshot = AgentListSnapshotDto(agents: [], frozenProjectIds: [])
@@ -253,7 +299,7 @@ struct AgentsViewModelTests {
         let viewModel = await makeViewModel(daemon: daemon)
         await viewModel.reload()
         #expect(viewModel.scopedProjectId == "p1")
-        #expect(viewModel.shownBoardId == "")
+        #expect(viewModel.shownBoardId == "brd-work")
 
         viewModel.enqueueDeepLink(.agent(agentId: "doc-1"))
         #expect(viewModel.pendingDeepLink == .agent(agentId: "doc-1"))
@@ -279,15 +325,14 @@ struct AgentsViewModelTests {
         #expect(daemon.recorded.getAgentCalls == ["doc-1"])
     }
 
-    @Test("ListBoards 失敗或舊版 Daemon 未實作時，仍保留所有 Agent、不顯示錯誤並退回無 Board 選擇器（Main）")
-    func listBoardsFailureFallsBackToMainOnlyWithoutHidingAgents() async {
+    @Test("ListBoards 失敗時顯示錯誤訊息，不顯示 Board、不提供啟動，但保留凍結狀態")
+    func listBoardsFailureSurfacesError() async {
         let project = ProjectDto(projectId: "p1", name: "app", rootPath: "/src/app", isOpen: true, currentBranch: "main")
         let daemon = MockFeatureDaemonProxy {
             $0.listBoardsResult = .failure(.serverError("unimplemented"))
             $0.agentListSnapshot = AgentListSnapshotDto(
                 agents: [
-                    AgentDto(agentId: "a1", projectId: "p1", name: "lead", workingDirectory: "/tmp", program: "codex", status: .running),
-                    AgentDto(agentId: "a2", projectId: "p1", name: "done", workingDirectory: "/tmp", program: "codex", status: .exited),
+                    AgentDto(agentId: "a1", projectId: "p1", name: "lead", workingDirectory: "/tmp", program: "codex", status: .running, boardId: "brd-work"),
                 ],
                 frozenProjectIds: ["p1"]
             )
@@ -296,27 +341,22 @@ struct AgentsViewModelTests {
 
         await viewModel.reload()
 
-        #expect(viewModel.errorMessage == nil)
+        #expect(viewModel.errorMessage != nil)
         #expect(viewModel.boardTabs.isEmpty)
         #expect(!viewModel.canCloseShownBoard)
+        #expect(!viewModel.canStartAgent(in: project))
         #expect(viewModel.isProjectFrozen("p1"))
-        #expect(viewModel.activeAgents(matching: .all).map(\.agentId) == ["a1"])
-        #expect(viewModel.endedAgents.map(\.agentId) == ["a2"])
-
-        let startVM = viewModel.makeStartAgentViewModel(for: project)
-        #expect(startVM.boardDisplayName == "Main")
-        #expect(startVM.makeStartInput().board == "")
+        #expect(viewModel.agents.map(\.agentId) == ["a1"])
     }
 
     @Test("開啟啟動新 Agent 表單前先重新載入，若原本顯示的 Board 已被其他端關閉則改用存活的 Board 而不偷偷重開")
     func prepareStartAgentViewModelReloadsBeforeChoosingBoard() async {
         let project = ProjectDto(projectId: "p1", name: "app", rootPath: "/src/app", isOpen: true, currentBranch: "main")
-        let main = BoardDto(boardId: "", projectId: "p1", name: "Main", createdAtUnixMilli: 0)
         let search = BoardDto(boardId: "brd-1", projectId: "p1", name: "search", createdAtUnixMilli: 100)
         let billing = BoardDto(boardId: "brd-2", projectId: "p1", name: "billing", createdAtUnixMilli: 200)
 
         let daemon = MockFeatureDaemonProxy {
-            $0.listBoardsResult = .success([main, search, billing])
+            $0.listBoardsResult = .success([search, billing])
         }
         let viewModel = await makeViewModel(daemon: daemon)
         await viewModel.reload()
@@ -324,17 +364,18 @@ struct AgentsViewModelTests {
         #expect(viewModel.shownBoardId == "brd-1")
 
         // Another client closes "search"; preparing the start sheet reloads and moves right to "billing".
-        daemon.setListBoardsResult(.success([main, billing]))
+        daemon.setListBoardsResult(.success([billing]))
         let startVM = await viewModel.prepareStartAgentViewModel(for: project)
         #expect(viewModel.shownBoardId == "brd-2")
         #expect(startVM.boardDisplayName == "billing")
         #expect(startVM.makeStartInput().board == "billing")
 
-        // Another client closes "billing"; preparing the start sheet moves left to "Main" (blank board).
-        daemon.setListBoardsResult(.success([main]))
+        // Another client closes "billing" too; no Board is left, so the sheet cannot be submitted.
+        daemon.setListBoardsResult(.success([]))
         let fallbackStartVM = await viewModel.prepareStartAgentViewModel(for: project)
-        #expect(viewModel.shownBoardId == "")
-        #expect(fallbackStartVM.boardDisplayName == "Main")
+        #expect(viewModel.shownBoardId == nil)
+        #expect(!viewModel.canStartAgent(in: project))
         #expect(fallbackStartVM.makeStartInput().board == "")
+        #expect(!fallbackStartVM.canSubmit)
     }
 }

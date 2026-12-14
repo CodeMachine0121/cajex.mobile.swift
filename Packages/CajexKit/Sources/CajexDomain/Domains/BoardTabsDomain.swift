@@ -1,7 +1,7 @@
 import Foundation
 
 /// Pure domain model for Board tabs on the Agents screen:
-/// - Orders open Boards with Main (`boardId == ""`) first, followed by open order.
+/// - Orders open Boards by open order. Boards are flat: there is no Main Board, and a Project may have none.
 /// - Tracks the currently shown Board and falls back right-else-left when the shown Board disappears.
 /// - Computes per-Board summaries: live agent count (`starting`, `running`, `frozen`), warning state
 ///   (frozen, non-zero exit, start failed, or interrupted by restart; never stopped or clean daemon stop),
@@ -12,16 +12,11 @@ public struct BoardTabsDomain: Equatable, Sendable {
 
     public init(boards: [BoardDto] = [], shownBoardId: String? = nil) {
         var seenIds = Set<String>()
-        var mainBoards: [BoardDto] = []
         var otherBoards: [(offset: Int, board: BoardDto)] = []
 
-        for (index, board) in boards.enumerated() where !board.isClosed {
+        for (index, board) in boards.enumerated() where !board.isClosed && !board.boardId.isEmpty {
             guard seenIds.insert(board.boardId).inserted else { continue }
-            if board.isMain {
-                mainBoards.append(board)
-            } else {
-                otherBoards.append((offset: index, board: board))
-            }
+            otherBoards.append((offset: index, board: board))
         }
 
         let orderedOthers: [BoardDto]
@@ -38,7 +33,7 @@ public struct BoardTabsDomain: Equatable, Sendable {
             orderedOthers = otherBoards.map(\.board)
         }
 
-        let normalized = mainBoards + orderedOthers
+        let normalized = orderedOthers
         self.boards = normalized
 
         if normalized.isEmpty {
@@ -59,15 +54,15 @@ public struct BoardTabsDomain: Equatable, Sendable {
         return boards.first { $0.boardId == shownBoardId }
     }
 
-    /// Main cannot be closed.
+    /// Any shown Board can be closed.
     public var canCloseShownBoard: Bool {
-        shownBoard.map { !$0.isMain } ?? false
+        shownBoard != nil
     }
 
-    /// Board name to pass to `StartAgentRequest.board` (empty for Main so a Root Agent joins Main).
+    /// Board name to pass to `StartAgentRequest.board`; empty when no Board is shown, since the Daemon
+    /// refuses to start an agent without a Board.
     public var startAgentBoardName: String {
-        guard let shown = shownBoard, !shown.isMain else { return "" }
-        return shown.name
+        shownBoard?.name ?? ""
     }
 
     /// Updates open Boards while keeping the shown Board by id; if it disappeared, selects its right neighbour,
@@ -110,10 +105,10 @@ public struct BoardTabsDomain: Equatable, Sendable {
         selecting(boardId: agent.boardId)
     }
 
-    /// Filters `agents` to those belonging to the currently shown Board.
-    /// When no Boards are loaded yet, returns `agents` unfiltered.
+    /// Filters `agents` to those belonging to the currently shown Board; with no Board shown there are none,
+    /// so agents left without a Board (the retired Main Board) are never listed.
     public func agentsOnShownBoard(from agents: [AgentDto]) -> [AgentDto] {
-        guard let shownBoardId else { return agents }
+        guard let shownBoardId else { return [] }
         return agents.filter { $0.boardId == shownBoardId }
     }
 

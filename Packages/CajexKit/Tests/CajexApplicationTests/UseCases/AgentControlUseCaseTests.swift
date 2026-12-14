@@ -206,7 +206,7 @@ struct AgentControlUseCaseTests {
     func listOpenAndCloseBoards() async throws {
         let daemon = MockDaemonProxy {
             $0.listBoardsResult = .success([
-                BoardDto(boardId: "", projectId: "p1", name: "Main"),
+                BoardDto(boardId: "brd-0", projectId: "p1", name: "work"),
                 BoardDto(boardId: "brd-1", projectId: "p1", name: "search"),
             ])
             $0.openBoardResult = .success(BoardDto(boardId: "brd-2", projectId: "p1", name: "release"))
@@ -228,13 +228,13 @@ struct AgentControlUseCaseTests {
         #expect(daemon.recorded.closeBoardCalls.first?.boardId == "brd-2")
     }
 
-    @Test("嘗試關閉 Main Board 時，應在本地直接拒絕且不呼叫 Daemon")
-    func closeMainBoardIsRefusedLocally() async {
+    @Test("關閉空白 boardId 時，應在本地直接拒絕且不呼叫 Daemon")
+    func closeBlankBoardIsRefusedLocally() async {
         let daemon = MockDaemonProxy()
         let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
         let useCase = makeUseCases(daemon: daemon, repository: repository)
 
-        await #expect(throws: DomainError.failedPrecondition("the Main board cannot be closed")) {
+        await #expect(throws: DomainError.invalidArgument("there is no board to close")) {
             _ = try await useCase.closeBoard(input: CloseBoardInputDto(projectId: "p1", boardId: ""))
         }
         #expect(daemon.recorded.closeBoardCalls.isEmpty)

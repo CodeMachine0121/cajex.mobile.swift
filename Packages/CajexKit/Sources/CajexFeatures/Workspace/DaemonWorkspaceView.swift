@@ -262,7 +262,7 @@ public struct DaemonWorkspaceView: View {
             ),
             titleVisibility: .visible
         ) {
-            if let target = pendingCloseBoard, !target.isMain {
+            if let target = pendingCloseBoard {
                 Button("確定關閉 \(target.name)", role: .destructive) {
                     pendingCloseBoard = nil
                     Task { await agentsViewModel.closeBoard(boardId: target.boardId) }

@@ -34,12 +34,12 @@ public final class AgentsViewModel {
         frozenProjectIds.contains(projectId)
     }
 
-    /// Open Boards for the scoped project, Main first then open order.
+    /// Open Boards for the scoped project, in open order.
     public var boards: [BoardDto] {
         boardTabsDomain.boards
     }
 
-    /// Currently shown Board identifier (`""` for Main; `nil` before Boards are loaded).
+    /// Currently shown Board identifier (`nil` when the project has no open Board or Boards are not loaded).
     public var shownBoardId: String? {
         boardTabsDomain.shownBoardId
     }
@@ -54,7 +54,7 @@ public final class AgentsViewModel {
         boardTabsDomain.tabs(for: agents)
     }
 
-    /// Whether the currently shown Board can be closed (Main cannot be closed).
+    /// Whether a Board is shown, and so can be closed.
     public var canCloseShownBoard: Bool {
         boardTabsDomain.canCloseShownBoard
     }
@@ -76,17 +76,23 @@ public final class AgentsViewModel {
 
     /// Active agents on the shown Board that match the filter, in the order the Daemon listed them.
     public func activeAgents(matching filter: AgentListFilterVo) -> [AgentDto] {
-        boardTabsDomain.agentsOnShownBoard(from: agents).filter { filter.includes($0.status) }
+        listedAgents.filter { filter.includes($0.status) }
     }
 
     /// Exited agents on the shown Board, kept out of the default list and shown only on request.
     public var endedAgents: [AgentDto] {
-        boardTabsDomain.agentsOnShownBoard(from: agents).filter { $0.status.isEnded }
+        listedAgents.filter { $0.status.isEnded }
     }
 
-    /// The Daemon refuses `StartAgent` for a project that is not open, so a closed project offers no start entry.
+    /// Every agent when no project is scoped (Boards belong to one project), otherwise the shown Board's agents.
+    private var listedAgents: [AgentDto] {
+        scopedProjectId.isEmpty ? agents : boardTabsDomain.agentsOnShownBoard(from: agents)
+    }
+
+    /// The Daemon refuses `StartAgent` for a project that is not open or without a Board, so a start entry is
+    /// offered only for an open project with a Board shown.
     public func canStartAgent(in project: ProjectDto?) -> Bool {
-        project?.isOpen == true
+        project?.isOpen == true && boardTabsDomain.shownBoard != nil
     }
 
     public func selectBoard(id boardId: String) {
@@ -214,7 +220,10 @@ public final class AgentsViewModel {
                         return
                     }
                     if let domainError = boardError as? DomainError {
+                        errorMessage = domainError.userMessage
                         await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
+                    } else {
+                        errorMessage = boardError.localizedDescription
                     }
                     boardTabsDomain = BoardTabsDomain()
                 }
@@ -302,7 +311,7 @@ public final class AgentsViewModel {
     @discardableResult
     public func closeBoard(boardId: String) async -> Bool {
         guard !boardId.isEmpty else {
-            errorMessage = DomainError.failedPrecondition("the Main board cannot be closed").userMessage
+            errorMessage = DomainError.invalidArgument("there is no board to close").userMessage
             return false
         }
         guard !scopedProjectId.isEmpty else {
@@ -390,7 +399,7 @@ public final class AgentsViewModel {
 
     public func makeStartAgentViewModel(for project: ProjectDto) -> StartAgentViewModel {
         let targetBoard = boardTabsDomain.startAgentBoardName
-        let displayBoardName = boardTabsDomain.shownBoard?.name ?? "Main"
+        let displayBoardName = targetBoard
         return StartAgentViewModel(project: project, board: targetBoard, boardDisplayName: displayBoardName) { [weak self] input in
             guard let self else { return nil }
             let started = await self.startAgent(input: input)

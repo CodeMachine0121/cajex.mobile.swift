@@ -122,7 +122,7 @@ public actor AgentControlUseCase {
         }
     }
 
-    /// Lists open Boards (or all Boards when `includeClosed` is true) for one Project, Main first.
+    /// Lists open Boards (or all Boards when `includeClosed` is true) for one Project, in open order.
     public func listBoards(projectId: String, includeClosed: Bool = false) async throws -> [BoardDto] {
         try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
             try await daemonProxy.listBoards(
@@ -152,10 +152,10 @@ public actor AgentControlUseCase {
     }
 
     /// Closes an open Board by its identifier and stops every live or queued Agent on it.
-    /// Main (`boardId == ""`) cannot be closed. Non-idempotent: never auto-retried.
+    /// A blank identifier names no Board and is refused locally. Non-idempotent: never auto-retried.
     public func closeBoard(input: CloseBoardInputDto) async throws -> CloseBoardResultDto {
         guard !input.boardId.isEmpty else {
-            throw DomainError.failedPrecondition("the Main board cannot be closed")
+            throw DomainError.invalidArgument("there is no board to close")
         }
         let key = "close-board:\(input.projectId):\(input.boardId)"
         try nonIdempotentGuard.begin(operationKey: key, label: "關閉 Board")

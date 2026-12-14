@@ -45,8 +45,9 @@ public struct StartAgentDomain: Equatable, Sendable {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The Daemon refuses an agent without a Board, so both a name and a Board are needed.
     public var canSubmit: Bool {
-        !trimmedName.isEmpty
+        !trimmedName.isEmpty && !board.isEmpty
     }
 
     /// Trimmed custom working directory, or `project.rootPath` when left blank/whitespace-only.

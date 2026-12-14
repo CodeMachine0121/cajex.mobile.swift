@@ -13,7 +13,7 @@ struct StartAgentDomainTests {
 
     @Test("初始預設值組合必須合法且預設使用專案根目錄")
     func defaultConfigurationIsValid() {
-        let domain = StartAgentDomain(project: project)
+        let domain = StartAgentDomain(project: project, board: "work")
 
         #expect(domain.program == .claudeCode)
         #expect(domain.permissionLevel == .approveEdits)
@@ -27,7 +27,8 @@ struct StartAgentDomainTests {
             name: "mobile-agent",
             workingDirectory: "/Users/james/workspace/Cajex",
             program: "claude-code",
-            permissionLevel: "approve_edits"
+            permissionLevel: "approve_edits",
+            board: "work"
         ))
     }
 
@@ -151,12 +152,15 @@ struct StartAgentDomainTests {
         #expect(directUpdate.permissionLevel == .programDefault)
     }
 
-    @Test("Agent 名稱為空白時禁止送出，非空白時自動 trim")
+    @Test("Agent 名稱為空白或沒有 Board 時禁止送出，非空白時自動 trim")
     func nameValidationAndTrimming() {
-        let blank = StartAgentDomain(project: project).updatingName("   ")
+        let blank = StartAgentDomain(project: project, board: "work").updatingName("   ")
         #expect(!blank.canSubmit)
 
-        let valid = StartAgentDomain(project: project).updatingName("  reviewer-1  ")
+        let withoutBoard = StartAgentDomain(project: project).updatingName("reviewer-1")
+        #expect(!withoutBoard.canSubmit)
+
+        let valid = StartAgentDomain(project: project, board: "work").updatingName("  reviewer-1  ")
         #expect(valid.canSubmit)
         #expect(valid.toInputDto().name == "reviewer-1")
     }

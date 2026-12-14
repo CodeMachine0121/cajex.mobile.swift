@@ -22,7 +22,7 @@ struct StartAgentViewModelTests {
         let startViewModel: StartAgentViewModel
     }
 
-    private func makeHarness(configureDaemon: (inout MockFeatureDaemonProxy.State) -> Void = { _ in }) -> Harness {
+    private func makeHarness(configureDaemon: (inout MockFeatureDaemonProxy.State) -> Void = { _ in }) async -> Harness {
         let nowMilli = Int64(baseNow.timeIntervalSince1970 * 1000)
         let credential = DeviceCredential(
             endpointURLString: "http://100.64.0.10:41643",
@@ -56,18 +56,21 @@ struct StartAgentViewModelTests {
             tailscaleNodeUseCase: TailscaleNodeUseCase(tailscaleNodeProxy: MockFeatureTailscaleNodeProxy()),
             networkPathMonitor: MockFeatureNetworkPathMonitor()
         )
+        await connectionViewModel.reloadConnections()
+        await connectionViewModel.refreshConnection(markReconnecting: false, reason: nil)
         let agentsViewModel = AgentsViewModel(
             agentUseCase: agentUseCase,
             connectionViewModel: connectionViewModel,
             scopedProjectId: project.projectId
         )
+        await agentsViewModel.reload()
         let startViewModel = agentsViewModel.makeStartAgentViewModel(for: project)
         return Harness(daemon: daemon, agentsViewModel: agentsViewModel, startViewModel: startViewModel)
     }
 
     @Test("工作目錄留空或僅空白時，送出給 Daemon 的 workingDirectory 必須為專案根目錄", arguments: ["", "   ", "\t\n  "])
     func blankWorkingDirectoryFallsBackToProjectRootPath(rawDirectory: String) async {
-        let harness = makeHarness()
+        let harness = await makeHarness()
         harness.startViewModel.name = "  mobile-fixer  "
         harness.startViewModel.workingDirectory = rawDirectory
 
@@ -81,7 +84,8 @@ struct StartAgentViewModelTests {
                 name: "mobile-fixer",
                 workingDirectory: "/Users/james/workspace/Cajex",
                 program: "claude-code",
-                permissionLevel: "approve_edits"
+                permissionLevel: "approve_edits",
+                board: "work"
             )
         ])
         #expect(harness.agentsViewModel.agents.count == 1)
@@ -89,7 +93,7 @@ struct StartAgentViewModelTests {
 
     @Test("輸入自訂工作目錄時，送出 trim 後的自訂路徑而非專案根目錄")
     func customWorkingDirectoryIsPreservedAndTrimmed() async {
-        let harness = makeHarness()
+        let harness = await makeHarness()
         harness.startViewModel.workingDirectory = "  /Users/james/workspace/Cajex/.worktrees/feat  "
 
         let succeeded = await harness.startViewModel.submit()
@@ -100,7 +104,7 @@ struct StartAgentViewModelTests {
 
     @Test("切換 Program 時動態過濾權限清單，且不相容的權限等級會自動調整")
     func switchingProgramFiltersAndAutoAdjustsPermissionLevel() async {
-        let harness = makeHarness()
+        let harness = await makeHarness()
         let vm = harness.startViewModel
 
         // 預設為 claude-code + approve_edits，切換為 auto 合法
@@ -135,13 +139,14 @@ struct StartAgentViewModelTests {
             name: "mobile-agent",
             workingDirectory: "/Users/james/workspace/Cajex",
             program: "",
-            permissionLevel: ""
+            permissionLevel: "",
+            board: "work"
         ))
     }
 
     @Test("Daemon 拒絕啟動時，回傳失敗並顯示錯誤訊息")
     func surfacesDaemonErrorOnFailure() async {
-        let harness = makeHarness {
+        let harness = await makeHarness {
             $0.startAgentResult = .failure(.invalidArgument("working directory does not exist"))
         }
 

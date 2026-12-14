@@ -26,10 +26,6 @@ public struct BoardTabVo: Equatable, Identifiable, Hashable, Sendable {
         self.isShown = isShown
     }
 
-    public var isMain: Bool {
-        boardId.isEmpty
-    }
-
     /// Plain text inside one Board tab: `"name ✓"` when every agent has ended, otherwise `"name N"`.
     public var displayLabel: String {
         if isDone {

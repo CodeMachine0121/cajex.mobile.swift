@@ -1,6 +1,6 @@
 import Foundation
 
-/// One Board inside a Project. The virtual Main Board has an empty `boardId` and is never closed.
+/// One Board inside a Project. Boards are flat: each one was opened by the Developer or an agent.
 public struct BoardDto: Equatable, Identifiable, Hashable, Sendable {
     public var id: String { boardId }
     public let boardId: String
@@ -21,10 +21,6 @@ public struct BoardDto: Equatable, Identifiable, Hashable, Sendable {
         self.name = name
         self.createdAtUnixMilli = createdAtUnixMilli
         self.closedAtUnixMilli = closedAtUnixMilli
-    }
-
-    public var isMain: Bool {
-        boardId.isEmpty
     }
 
     public var isClosed: Bool {

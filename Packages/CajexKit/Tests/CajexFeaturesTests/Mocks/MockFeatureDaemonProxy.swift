@@ -26,7 +26,7 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
         var resizeInputs: [ResizeAgentInputDto] = []
         var agentListSnapshot = AgentListSnapshotDto(agents: [], frozenProjectIds: [])
         var listBoardsResult: Result<[BoardDto], DomainError> = .success([
-            BoardDto(boardId: "", projectId: "p1", name: "Main")
+            BoardDto(boardId: "brd-work", projectId: "p1", name: "work")
         ])
         var openBoardResult: Result<BoardDto, DomainError> = .success(
             BoardDto(boardId: "brd-new", projectId: "p1", name: "release", createdAtUnixMilli: 1_700_000_000_000)

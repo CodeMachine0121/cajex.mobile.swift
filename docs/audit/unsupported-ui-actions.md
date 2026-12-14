@@ -56,12 +56,17 @@ Verification of the queued-agent fix: `swift test` in `Packages/CajexKit` passed
 or a live daemon.
 
 - Boards on the Agents tab and command sheet:
-  - Horizontally scrolling Board picker above the agent list shows Main first, then open Boards in open order, with
-    live agent counts, warning colour (frozen or failed exit), and `✓` when every agent has ended.
-  - Starting an agent sends `StartAgentRequest.board` for the shown Board (blank for Main).
+  - Boards are flat (no Main Board). The horizontally scrolling Board picker above the agent list shows the open
+    Boards in open order, with live agent counts, warning colour (frozen or failed exit), and `✓` when every agent
+    has ended. The picker and its `+` stay visible when the project has no Board; the list then shows "尚無 Board"
+    and agents without a Board are not listed.
+  - The list reloads Boards and agents whenever it appears and on pull-to-refresh, so Boards opened on the desktop
+    TUI, the CLI or by an agent show up; a failed `ListBoards` is shown as an error.
+  - Starting an agent needs a shown Board and sends `StartAgentRequest.board` for it; with no Board there is no
+    start entry.
   - "開啟 Board" prompts for a name and calls `AgentService/OpenBoard`; "關閉 Board" confirms with the count of
-    affected live/queued agents and calls `AgentService/CloseBoard` by `board_id`. Main offers no close control and is
-    refused locally as well as by the daemon.
+    affected live/queued agents and calls `AgentService/CloseBoard` by `board_id`. Every Board can be closed; a blank
+    `board_id` is refused locally.
   - Opening a deep link or notification for an agent switches to that agent's Board.
 
 ## Daemon RPCs the app calls
@@ -143,7 +148,7 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 | Search field | `QuickCommandSheet.swift:46` | OK | Local filter | — |
 | "啟動 Agent" | `QuickCommandSheet.swift:120` | OK | Opens Start Agent sheet → `StartAgent` (on the shown Board) | Hidden when the active project is not open (decision 3) |
 | "開啟 Board" | `QuickCommandSheet.swift` | OK | Name prompt → `AgentService/OpenBoard` | — |
-| "關閉 Board" + confirm | `QuickCommandSheet.swift` | OK | `AgentService/CloseBoard` (by `board_id`); hidden when Main is shown | — |
+| "關閉 Board" + confirm | `QuickCommandSheet.swift` | OK | `AgentService/CloseBoard` (by `board_id`); hidden when no Board is shown | — |
 | "凍結專案" / "解除凍結專案" | `QuickCommandSheet.swift:121` | OK | `FreezeProjects` / `ThawProjects` (one project) | — |
 | "切換專案" / "前往 Review" / "切換主機" / "回到主機列表" | `QuickCommandSheet.swift:128-134` | OK | Local navigation | — |
 | "重新同步" | `QuickCommandSheet.swift:130` | OK | `ListProjects`, `ListAgents`, `ListWorktrees`, `ListChanges` | — |
@@ -180,7 +185,7 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 | :--- | :--- | :--- | :--- | :--- |
 | Board picker tabs | `AgentsListView.swift` | OK | Local selection over `AgentService/ListBoards`; filters agents to the shown Board | — |
 | Board "+" ("開啟 Board") + name prompt | `AgentsListView.swift` | OK | `AgentService/OpenBoard` | — |
-| Board close button / context menu "關閉 Board" + confirm | `AgentsListView.swift` | OK | `AgentService/CloseBoard` (by `board_id`); never shown for Main | — |
+| Board close button / context menu "關閉 Board" + confirm | `AgentsListView.swift` | OK | `AgentService/CloseBoard` (by `board_id`); shown for every Board | — |
 | Filter pills | `AgentsListView.swift:147` | OK | Local filter | "已結束" pill removed; pills cover active agents only (decision 4) |
 | "已結束 (N)" row | added in `41c1fc3` | OK | Local; expands the exited agents | New (decision 4) |
 | "啟動新 Agent（project）" | `AgentsListView.swift:47` | OK | Opens Start Agent sheet | Hidden when the project is not open (decision 3) |

@@ -25,7 +25,7 @@ public final class StartAgentViewModel {
     ) {
         let trimmedBoard = board.trimmingCharacters(in: .whitespacesAndNewlines)
         self.project = project
-        self.boardDisplayName = boardDisplayName ?? (trimmedBoard.isEmpty ? "Main" : trimmedBoard)
+        self.boardDisplayName = boardDisplayName ?? trimmedBoard
         self.draft = StartAgentDomain(project: project, board: trimmedBoard)
         self.onSubmitInput = onSubmitInput
     }

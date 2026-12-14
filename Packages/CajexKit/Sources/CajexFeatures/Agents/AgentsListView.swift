@@ -42,7 +42,7 @@ public struct AgentsListView: View {
                     messageCard(feedback, isError: false)
                 }
 
-                if connectionViewModel.status.isAuthenticated && scopedProject != nil && !viewModel.boardTabs.isEmpty {
+                if connectionViewModel.status.isAuthenticated && scopedProject != nil {
                     boardPickerBar
                 }
 
@@ -91,6 +91,12 @@ public struct AgentsListView: View {
                         Spacer()
                     }
                     .padding(.vertical, 36)
+                } else if scopedProject != nil && viewModel.shownBoard == nil {
+                    emptyCard(
+                        icon: "rectangle.stack",
+                        title: "尚無 Board",
+                        subtitle: "點上方 + 開啟一個 Board，再在 Board 上啟動 Agent。"
+                    )
                 } else if filteredAgents.isEmpty && viewModel.endedAgents.isEmpty {
                     emptyCard(
                         icon: "cpu",
@@ -133,6 +139,10 @@ public struct AgentsListView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .refreshable {
+            await viewModel.reload()
+        }
+        .task {
+            // Boards opened elsewhere (the desktop TUI, the CLI or an agent) show up whenever the list appears.
             await viewModel.reload()
         }
         .navigationDestination(for: AgentDto.self) { agent in
@@ -191,7 +201,7 @@ public struct AgentsListView: View {
             ),
             titleVisibility: .visible
         ) {
-            if let target = pendingCloseBoard, !target.isMain {
+            if let target = pendingCloseBoard {
                 Button("確定關閉 \(target.name)", role: .destructive) {
                     pendingCloseBoard = nil
                     Task { await viewModel.closeBoard(boardId: target.boardId) }
@@ -214,14 +224,17 @@ public struct AgentsListView: View {
                     ForEach(viewModel.boardTabs) { tab in
                         boardTabPill(tab)
                             .contextMenu {
-                                if !tab.isMain {
-                                    Button(role: .destructive) {
-                                        pendingCloseBoard = tab
-                                    } label: {
-                                        Label("關閉 Board", systemImage: "xmark.circle")
-                                    }
+                                Button(role: .destructive) {
+                                    pendingCloseBoard = tab
+                                } label: {
+                                    Label("關閉 Board", systemImage: "xmark.circle")
                                 }
                             }
+                    }
+                    if viewModel.boardTabs.isEmpty {
+                        Text("尚無 Board，點 + 開啟")
+                            .font(.caption)
+                            .foregroundStyle(palette.textMuted)
                     }
                 }
             }

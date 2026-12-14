@@ -38,7 +38,7 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
             ProjectFreezeResultDto(projectIds: ["p1"], agentCount: 1)
         )
         var listBoardsResult: Result<[BoardDto], DomainError> = .success([
-            BoardDto(boardId: "", projectId: "p1", name: "Main")
+            BoardDto(boardId: "brd-work", projectId: "p1", name: "work")
         ])
         var openBoardResult: Result<BoardDto, DomainError> = .success(
             BoardDto(boardId: "brd-1", projectId: "p1", name: "release", createdAtUnixMilli: 1_700_000_000_000)
