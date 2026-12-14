@@ -12,6 +12,9 @@ public struct AgentsListView: View {
     @State private var filter: AgentListFilterVo = .all
     @State private var showingEnded = false
     @State private var showingStartSheet = false
+    @State private var showingOpenBoardAlert = false
+    @State private var newBoardName = ""
+    @State private var pendingCloseBoard: BoardTabVo?
     @State private var pendingStopAgent: AgentDto?
 
     public init(
@@ -31,6 +34,10 @@ public struct AgentsListView: View {
                     messageCard(errorMessage, isError: true)
                 } else if let feedback = viewModel.feedbackMessage {
                     messageCard(feedback, isError: false)
+                }
+
+                if connectionViewModel.status.isAuthenticated && scopedProject != nil && !viewModel.boardTabs.isEmpty {
+                    boardPickerBar
                 }
 
                 filterBar
@@ -145,6 +152,164 @@ public struct AgentsListView: View {
         } message: {
             Text("停止後該 Agent 的程序群組將會終止，未儲存的互動進度可能中斷。")
         }
+        .alert("開啟 Board", isPresented: $showingOpenBoardAlert) {
+            TextField("例如：search", text: $newBoardName)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+            Button("開啟") {
+                let candidate = newBoardName
+                newBoardName = ""
+                Task { await viewModel.openBoard(name: candidate) }
+            }
+            Button("取消", role: .cancel) {
+                newBoardName = ""
+            }
+        } message: {
+            Text("輸入新 Board 的名稱（不可包含 /、\\、. 或 ..）。")
+        }
+        .confirmationDialog(
+            pendingCloseBoard.map { "確定要關閉 Board「\($0.name)」？" } ?? "確定要關閉 Board？",
+            isPresented: Binding(
+                get: { pendingCloseBoard != nil },
+                set: { if !$0 { pendingCloseBoard = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let target = pendingCloseBoard, !target.isMain {
+                Button("確定關閉 \(target.name)", role: .destructive) {
+                    pendingCloseBoard = nil
+                    Task { await viewModel.closeBoard(boardId: target.boardId) }
+                }
+            }
+            Button("取消", role: .cancel) {
+                pendingCloseBoard = nil
+            }
+        } message: {
+            if let target = pendingCloseBoard {
+                Text(closeBoardMessage(for: target))
+            }
+        }
+    }
+
+    private var boardPickerBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(viewModel.boardTabs) { tab in
+                        boardTabPill(tab)
+                            .contextMenu {
+                                if !tab.isMain {
+                                    Button(role: .destructive) {
+                                        pendingCloseBoard = tab
+                                    } label: {
+                                        Label("關閉 Board", systemImage: "xmark.circle")
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+
+            Button {
+                newBoardName = ""
+                showingOpenBoardAlert = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.amber)
+                    .frame(width: 30, height: 30)
+                    .background(palette.amberSoft)
+                    .overlay {
+                        Circle().stroke(palette.amberBorder, lineWidth: 1)
+                    }
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isMutating)
+            .accessibilityLabel("開啟 Board")
+
+            if viewModel.canCloseShownBoard, let activeTab = viewModel.boardTabs.first(where: \.isShown) {
+                Button {
+                    pendingCloseBoard = activeTab
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.rose)
+                        .frame(width: 30, height: 30)
+                        .background(palette.roseSoft)
+                        .overlay {
+                            Circle().stroke(palette.roseBorder, lineWidth: 1)
+                        }
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isMutating)
+                .accessibilityLabel("關閉 Board")
+            }
+        }
+    }
+
+    private func boardTabPill(_ tab: BoardTabVo) -> some View {
+        let foreground: Color
+        let background: Color
+        let border: Color
+        if tab.isShown && tab.hasWarning {
+            foreground = palette.textPrimary
+            background = palette.rose
+            border = palette.rose
+        } else if tab.isShown {
+            foreground = palette.onAmber
+            background = palette.amber
+            border = palette.amber
+        } else if tab.hasWarning {
+            foreground = palette.rose
+            background = palette.roseSoft
+            border = palette.roseBorder
+        } else {
+            foreground = palette.textSecondary
+            background = palette.surface
+            border = palette.borderHairline
+        }
+
+        return Button {
+            viewModel.selectBoard(id: tab.boardId)
+        } label: {
+            HStack(spacing: 5) {
+                if tab.hasWarning {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                }
+                Text(tab.displayLabel)
+                    .font(.caption.weight(tab.isShown ? .bold : .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(background)
+            .overlay {
+                Capsule().stroke(border, lineWidth: 1)
+            }
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func closeBoardMessage(for tab: BoardTabVo) -> String {
+        let liveCount = viewModel.liveAgentCount(on: tab.boardId)
+        let queuedCount = viewModel.queuedAgentCount(on: tab.boardId)
+        if liveCount > 0 && queuedCount > 0 {
+            return "將停止 \(liveCount) 個執行中的 Agent，並取消 \(queuedCount) 個排隊中的 Agent。"
+        }
+        if liveCount > 0 {
+            return "將停止 \(liveCount) 個執行中的 Agent。"
+        }
+        if queuedCount > 0 {
+            return "將取消 \(queuedCount) 個排隊中的 Agent。"
+        }
+        return "此 Board 目前沒有執行中或排隊中的 Agent。"
     }
 
     private var filterBar: some View {

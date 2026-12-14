@@ -10,6 +10,7 @@ import CajexDomain
 @Observable
 public final class StartAgentViewModel {
     public let project: ProjectDto
+    public let boardDisplayName: String
     public private(set) var isSubmitting: Bool = false
     public private(set) var errorMessage: String?
 
@@ -18,10 +19,14 @@ public final class StartAgentViewModel {
 
     public init(
         project: ProjectDto,
+        board: String = "",
+        boardDisplayName: String? = nil,
         onSubmitInput: @escaping @MainActor (StartAgentInputDto) async -> String?
     ) {
+        let trimmedBoard = board.trimmingCharacters(in: .whitespacesAndNewlines)
         self.project = project
-        self.draft = StartAgentDomain(project: project)
+        self.boardDisplayName = boardDisplayName ?? (trimmedBoard.isEmpty ? "Main" : trimmedBoard)
+        self.draft = StartAgentDomain(project: project, board: trimmedBoard)
         self.onSubmitInput = onSubmitInput
     }
 

@@ -151,4 +151,21 @@ struct StartAgentViewModelTests {
         #expect(harness.startViewModel.errorMessage?.contains("working directory does not exist") == true)
         #expect(harness.agentsViewModel.agents.isEmpty)
     }
+
+    @Test("指定 Board 啟動時，送出的 StartAgentInputDto 帶入該 Board 名稱")
+    func submitsSpecifiedBoardName() async {
+        let daemon = MockFeatureDaemonProxy()
+        var submittedInput: StartAgentInputDto?
+        let startVM = StartAgentViewModel(project: project, board: "release") { input in
+            submittedInput = input
+            return nil
+        }
+
+        #expect(startVM.boardDisplayName == "release")
+        let succeeded = await startVM.submit()
+
+        #expect(succeeded)
+        #expect(submittedInput?.board == "release")
+        #expect(daemon.recorded.startedAgentInputs.isEmpty)
+    }
 }

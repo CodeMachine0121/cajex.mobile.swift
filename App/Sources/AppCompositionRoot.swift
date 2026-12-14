@@ -1,6 +1,10 @@
 import Foundation
+import Observation
 #if canImport(UIKit)
 import UIKit
+#endif
+#if canImport(UserNotifications)
+import UserNotifications
 #endif
 import CajexDomain
 import CajexApplication
@@ -10,15 +14,20 @@ import CajexFeatures
 /// Composition Root: the single place in the iOS app that knows concrete Infrastructure implementations
 /// and wires Infrastructure -> Application UseCases -> SwiftUI Features.
 @MainActor
+@Observable
 public final class AppCompositionRoot {
     public let connectionViewModel: ConnectionViewModel
     public let projectsViewModel: ProjectsViewModel
     public let agentsViewModel: AgentsViewModel
     public let changesViewModel: ChangesViewModel
+    public private(set) var pendingDeepLink: AppDeepLinkVo?
 
     private let agentUseCase: AgentControlUseCase
     private let workspaceUseCase: ProjectWorkspaceUseCase
     private let connectionUseCase: ConnectionUseCase
+    #if canImport(UserNotifications)
+    private var notificationDelegate: NotificationDeepLinkDelegate?
+    #endif
 
     public init() {
         #if canImport(UIKit)
@@ -78,6 +87,19 @@ public final class AppCompositionRoot {
             workspaceUseCase: workspaceUseCase,
             connectionViewModel: connectionVM
         )
+        #if canImport(UserNotifications)
+        let delegate = NotificationDeepLinkDelegate { [weak self] link in
+            Task { @MainActor in
+                self?.pendingDeepLink = link
+            }
+        }
+        self.notificationDelegate = delegate
+        UNUserNotificationCenter.current().delegate = delegate
+        #endif
+    }
+
+    public func consumePendingDeepLink() {
+        pendingDeepLink = nil
     }
 
     public func makeAddConnectionViewModel() -> AddConnectionViewModel {
@@ -87,3 +109,32 @@ public final class AppCompositionRoot {
         )
     }
 }
+
+#if canImport(UserNotifications)
+private final class NotificationDeepLinkDelegate: NSObject, UNUserNotificationCenterDelegate {
+    private let onDeepLink: @Sendable (AppDeepLinkVo) -> Void
+
+    init(onDeepLink: @escaping @Sendable (AppDeepLinkVo) -> Void) {
+        self.onDeepLink = onDeepLink
+        super.init()
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let userInfo = response.notification.request.content.userInfo
+        let rawAgentId = (userInfo["agent_id"] as? String) ?? (userInfo["agentId"] as? String)
+        if let deepLink = AppDeepLinkVo(agentId: rawAgentId) {
+            onDeepLink(deepLink)
+        } else if let urlString = userInfo["url"] as? String,
+                  let url = URL(string: urlString),
+                  let deepLink = AppDeepLinkVo(url: url)
+        {
+            onDeepLink(deepLink)
+        }
+        completionHandler()
+    }
+}
+#endif

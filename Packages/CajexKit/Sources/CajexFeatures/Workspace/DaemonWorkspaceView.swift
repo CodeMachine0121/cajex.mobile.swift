@@ -15,6 +15,8 @@ public struct DaemonWorkspaceView: View {
     private let agentsViewModel: AgentsViewModel
     private let changesViewModel: ChangesViewModel
     private let addConnectionViewModelFactory: () -> AddConnectionViewModel
+    private let pendingDeepLink: AppDeepLinkVo?
+    private let onConsumeDeepLink: () -> Void
     private let onReturnToHub: () -> Void
     private let palette = CajexPalette()
 
@@ -32,6 +34,10 @@ public struct DaemonWorkspaceView: View {
     @State private var showingProjectSwitcher = false
     @State private var showingCommandSheet = false
     @State private var showingStartAgentSheet = false
+    @State private var showingOpenBoardAlert = false
+    @State private var newBoardName = ""
+    @State private var pendingCloseBoard: BoardTabVo?
+    @State private var suppressNextProjectReset = false
     @State private var addConnectionSheet: AddConnectionPresentation?
     @State private var showingStopDaemonStepOne = false
     @State private var showingStopDaemonFinalAlert = false
@@ -42,6 +48,8 @@ public struct DaemonWorkspaceView: View {
         agentsViewModel: AgentsViewModel,
         changesViewModel: ChangesViewModel,
         addConnectionViewModelFactory: @escaping () -> AddConnectionViewModel,
+        pendingDeepLink: AppDeepLinkVo? = nil,
+        onConsumeDeepLink: @escaping () -> Void = {},
         onReturnToHub: @escaping () -> Void
     ) {
         self.connectionViewModel = connectionViewModel
@@ -49,6 +57,8 @@ public struct DaemonWorkspaceView: View {
         self.agentsViewModel = agentsViewModel
         self.changesViewModel = changesViewModel
         self.addConnectionViewModelFactory = addConnectionViewModelFactory
+        self.pendingDeepLink = pendingDeepLink
+        self.onConsumeDeepLink = onConsumeDeepLink
         self.onReturnToHub = onReturnToHub
     }
 
@@ -127,11 +137,19 @@ public struct DaemonWorkspaceView: View {
         .background(palette.canvas.ignoresSafeArea())
         .task(id: connectionViewModel.reconnectEpoch) {
             await syncWorkspace(force: false)
+            await handlePendingDeepLinkIfReady()
+        }
+        .task(id: pendingDeepLink) {
+            await handlePendingDeepLinkIfReady()
         }
         .onChange(of: connectionViewModel.activeConnection?.connectionId) { _, _ in
             resetNavigationPaths()
         }
         .onChange(of: projectsViewModel.activeProject?.projectId) { _, _ in
+            if suppressNextProjectReset {
+                suppressNextProjectReset = false
+                return
+            }
             resetNavigationPaths()
             Task {
                 await syncActiveProjectScopedViews(force: false)
@@ -173,6 +191,7 @@ public struct DaemonWorkspaceView: View {
             QuickCommandSheet(
                 activeProjectName: projectsViewModel.activeProject?.name,
                 canStartAgent: agentsViewModel.canStartAgent(in: projectsViewModel.activeProject),
+                canCloseBoard: agentsViewModel.canCloseShownBoard,
                 isCurrentProjectFrozen: isCurrentProjectFrozen,
                 onSelect: handleCommand,
                 onDismiss: { showingCommandSheet = false }
@@ -213,6 +232,59 @@ public struct DaemonWorkspaceView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text(connectionViewModel.activeConnection?.host ?? "目前主機")
+        }
+        .alert("開啟 Board", isPresented: $showingOpenBoardAlert) {
+            TextField("例如：search", text: $newBoardName)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+            Button("開啟") {
+                let candidate = newBoardName
+                newBoardName = ""
+                Task {
+                    if await agentsViewModel.openBoard(name: candidate) != nil {
+                        selectedTab = .agents
+                    }
+                }
+            }
+            Button("取消", role: .cancel) {
+                newBoardName = ""
+            }
+        } message: {
+            Text("輸入新 Board 的名稱（不可包含 /、\\、. 或 ..）。")
+        }
+        .confirmationDialog(
+            pendingCloseBoard.map { "確定要關閉 Board「\($0.name)」？" } ?? "確定要關閉 Board？",
+            isPresented: Binding(
+                get: { pendingCloseBoard != nil },
+                set: { if !$0 { pendingCloseBoard = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let target = pendingCloseBoard, !target.isMain {
+                Button("確定關閉 \(target.name)", role: .destructive) {
+                    pendingCloseBoard = nil
+                    Task { await agentsViewModel.closeBoard(boardId: target.boardId) }
+                }
+            }
+            Button("取消", role: .cancel) {
+                pendingCloseBoard = nil
+            }
+        } message: {
+            if let target = pendingCloseBoard {
+                let liveCount = agentsViewModel.liveAgentCount(on: target.boardId)
+                let queuedCount = agentsViewModel.queuedAgentCount(on: target.boardId)
+                if liveCount > 0 && queuedCount > 0 {
+                    Text("將停止 \(liveCount) 個執行中的 Agent，並取消 \(queuedCount) 個排隊中的 Agent。")
+                } else if liveCount > 0 {
+                    Text("將停止 \(liveCount) 個執行中的 Agent。")
+                } else if queuedCount > 0 {
+                    Text("將取消 \(queuedCount) 個排隊中的 Agent。")
+                } else {
+                    Text("此 Board 目前沒有執行中或排隊中的 Agent。")
+                }
+            }
         }
     }
 
@@ -329,7 +401,29 @@ public struct DaemonWorkspaceView: View {
     }
 
     private var runningAgentsCount: Int {
-        agentsViewModel.activeAgents(matching: .running).count
+        agentsViewModel.totalRunningAgentsCount
+    }
+
+    private func handlePendingDeepLinkIfReady() async {
+        guard connectionViewModel.status.isAuthenticated,
+              case .agent(let agentId) = pendingDeepLink
+        else {
+            return
+        }
+        onConsumeDeepLink()
+
+        guard let targetAgent = await agentsViewModel.openAgent(agentId: agentId) else {
+            return
+        }
+        if !targetAgent.projectId.isEmpty && projectsViewModel.activeProject?.projectId != targetAgent.projectId {
+            suppressNextProjectReset = true
+            lastSyncedScopeKey = "\(connectionViewModel.reconnectEpoch)-\(targetAgent.projectId)"
+            projectsViewModel.selectProject(projectId: targetAgent.projectId)
+            await changesViewModel.setProject(projectsViewModel.activeProject)
+        }
+        agentsViewModel.selectBoard(for: targetAgent)
+        selectedTab = .agents
+        agentsPath = NavigationPath([targetAgent])
     }
 
     private func resetNavigationPaths() {
@@ -359,6 +453,14 @@ public struct DaemonWorkspaceView: View {
         switch action {
         case .startAgent:
             showingStartAgentSheet = true
+        case .openBoard:
+            newBoardName = ""
+            showingOpenBoardAlert = true
+        case .closeBoard:
+            if agentsViewModel.canCloseShownBoard,
+               let activeTab = agentsViewModel.boardTabs.first(where: \.isShown) {
+                pendingCloseBoard = activeTab
+            }
         case .switchProject:
             showingProjectSwitcher = true
         case .toggleFreezeCurrent:

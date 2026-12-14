@@ -14,6 +14,7 @@ public final class AgentsViewModel {
     public private(set) var errorMessage: String?
     public private(set) var feedbackMessage: String?
 
+    private var boardTabsDomain = BoardTabsDomain()
     private let agentUseCase: AgentControlUseCase
     private let connectionViewModel: ConnectionViewModel
 
@@ -31,14 +32,54 @@ public final class AgentsViewModel {
         frozenProjectIds.contains(projectId)
     }
 
-    /// Active agents that match the filter, in the order the Daemon listed them.
-    public func activeAgents(matching filter: AgentListFilterVo) -> [AgentDto] {
-        agents.filter { filter.includes($0.status) }
+    /// Open Boards for the scoped project, Main first then open order.
+    public var boards: [BoardDto] {
+        boardTabsDomain.boards
     }
 
-    /// Exited agents, kept out of the default list and shown only on request.
+    /// Currently shown Board identifier (`""` for Main; `nil` before Boards are loaded).
+    public var shownBoardId: String? {
+        boardTabsDomain.shownBoardId
+    }
+
+    /// Currently shown Board, if any.
+    public var shownBoard: BoardDto? {
+        boardTabsDomain.shownBoard
+    }
+
+    /// Per-Board tab summaries computed from all agents of the scoped project.
+    public var boardTabs: [BoardTabVo] {
+        boardTabsDomain.tabs(for: agents)
+    }
+
+    /// Whether the currently shown Board can be closed (Main cannot be closed).
+    public var canCloseShownBoard: Bool {
+        boardTabsDomain.canCloseShownBoard
+    }
+
+    /// Running/starting agents across the entire scoped project (for the Agents tab badge).
+    public var totalRunningAgentsCount: Int {
+        agents.filter { AgentListFilterVo.running.includes($0.status) }.count
+    }
+
+    /// Live agents (`starting`, `running`, `frozen`) on `boardId`.
+    public func liveAgentCount(on boardId: String) -> Int {
+        boardTabsDomain.liveAgentCount(on: boardId, in: agents)
+    }
+
+    /// Queued agents on `boardId`.
+    public func queuedAgentCount(on boardId: String) -> Int {
+        boardTabsDomain.queuedAgentCount(on: boardId, in: agents)
+    }
+
+    /// Active agents on the shown Board that match the filter, in the order the Daemon listed them.
+    public func activeAgents(matching filter: AgentListFilterVo) -> [AgentDto] {
+        boardTabsDomain.agentsOnShownBoard(from: agents).filter { filter.includes($0.status) }
+    }
+
+    /// Exited agents on the shown Board, kept out of the default list and shown only on request.
     public var endedAgents: [AgentDto] {
-        agents.filter { $0.status.isEnded }
+        boardTabsDomain.agentsOnShownBoard(from: agents).filter { $0.status.isEnded }
     }
 
     /// The Daemon refuses `StartAgent` for a project that is not open, so a closed project offers no start entry.
@@ -46,13 +87,59 @@ public final class AgentsViewModel {
         project?.isOpen == true
     }
 
+    public func selectBoard(id boardId: String) {
+        boardTabsDomain = boardTabsDomain.selecting(boardId: boardId)
+    }
+
+    public func selectBoard(for agent: AgentDto) {
+        boardTabsDomain = boardTabsDomain.selectingBoard(for: agent)
+    }
+
+    /// Resolves an agent by id (from the current list or via `GetAgent`), ensures its project and Boards are loaded,
+    /// selects its Board, and returns the resolved agent for navigation (e.g. from a deep link or notification).
+    public func openAgent(agentId: String) async -> AgentDto? {
+        guard connectionViewModel.status.isAuthenticated else { return nil }
+        let resolved: AgentDto
+        if let existing = agents.first(where: { $0.agentId == agentId }) {
+            resolved = existing
+        } else {
+            do {
+                resolved = try await agentUseCase.getAgent(agentId: agentId)
+            } catch is CancellationError {
+                return nil
+            } catch let domainError as DomainError {
+                errorMessage = domainError.userMessage
+                await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
+                return nil
+            } catch {
+                errorMessage = error.localizedDescription
+                return nil
+            }
+        }
+
+        if !resolved.projectId.isEmpty && scopedProjectId != resolved.projectId {
+            scopedProjectId = resolved.projectId
+            boardTabsDomain = BoardTabsDomain()
+            await reload()
+        } else if !boardTabsDomain.hasBoards || !boards.contains(where: { $0.boardId == resolved.boardId }) {
+            await reload()
+        }
+
+        boardTabsDomain = boardTabsDomain.selectingBoard(for: resolved)
+        return agents.first(where: { $0.agentId == resolved.agentId }) ?? resolved
+    }
+
     public func updateScope(projectId: String) async {
         guard scopedProjectId != projectId else { return }
         scopedProjectId = projectId
+        boardTabsDomain = BoardTabsDomain()
         await reload()
     }
 
     public func syncScope(projectId: String) async {
+        if scopedProjectId != projectId {
+            boardTabsDomain = BoardTabsDomain()
+        }
         scopedProjectId = projectId
         await reload()
     }
@@ -61,16 +148,30 @@ public final class AgentsViewModel {
         guard connectionViewModel.status.isAuthenticated else {
             agents = []
             frozenProjectIds = []
+            boardTabsDomain = BoardTabsDomain()
             return
         }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
 
+        let targetProjectId = scopedProjectId
         do {
-            let snapshot = try await agentUseCase.listAgents(projectId: scopedProjectId)
-            agents = snapshot.agents
-            frozenProjectIds = Set(snapshot.frozenProjectIds)
+            if !targetProjectId.isEmpty {
+                async let snapshotTask = agentUseCase.listAgents(projectId: targetProjectId)
+                async let boardsTask = agentUseCase.listBoards(projectId: targetProjectId)
+                let (snapshot, fetchedBoards) = try await (snapshotTask, boardsTask)
+                guard scopedProjectId == targetProjectId else { return }
+                agents = snapshot.agents
+                frozenProjectIds = Set(snapshot.frozenProjectIds)
+                boardTabsDomain = boardTabsDomain.applying(boards: fetchedBoards)
+            } else {
+                let snapshot = try await agentUseCase.listAgents(projectId: "")
+                guard scopedProjectId == targetProjectId else { return }
+                agents = snapshot.agents
+                frozenProjectIds = Set(snapshot.frozenProjectIds)
+                boardTabsDomain = BoardTabsDomain()
+            }
         } catch is CancellationError {
             return
         } catch let domainError as DomainError {
@@ -90,6 +191,11 @@ public final class AgentsViewModel {
         do {
             let started = try await agentUseCase.startAgent(input: input)
             agents.insert(started, at: 0)
+            if !started.boardId.isEmpty && !boards.contains(where: { $0.boardId == started.boardId }) {
+                let boardName = started.boardName.isEmpty ? input.board : started.boardName
+                let created = BoardDto(boardId: started.boardId, projectId: started.projectId, name: boardName)
+                boardTabsDomain = boardTabsDomain.addingAndShowing(created)
+            }
             feedbackMessage = "已啟動 Agent：\(started.name.isEmpty ? started.agentId : started.name)"
             return started
         } catch is CancellationError {
@@ -101,6 +207,84 @@ public final class AgentsViewModel {
         } catch {
             errorMessage = error.localizedDescription
             return nil
+        }
+    }
+
+    @discardableResult
+    public func openBoard(name: String) async -> BoardDto? {
+        guard !scopedProjectId.isEmpty else {
+            errorMessage = "請先選擇專案"
+            return nil
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            errorMessage = DomainError.invalidArgument("board name must not be blank").userMessage
+            return nil
+        }
+
+        isMutating = true
+        errorMessage = nil
+        feedbackMessage = nil
+        defer { isMutating = false }
+
+        do {
+            let opened = try await agentUseCase.openBoard(
+                input: OpenBoardInputDto(projectId: scopedProjectId, name: trimmed)
+            )
+            boardTabsDomain = boardTabsDomain.addingAndShowing(opened)
+            feedbackMessage = "已開啟 Board：\(opened.name)"
+            return opened
+        } catch is CancellationError {
+            return nil
+        } catch let domainError as DomainError {
+            errorMessage = domainError.userMessage
+            await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
+            return nil
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func closeBoard(boardId: String) async -> Bool {
+        guard !boardId.isEmpty else {
+            errorMessage = DomainError.failedPrecondition("the Main board cannot be closed").userMessage
+            return false
+        }
+        guard !scopedProjectId.isEmpty else {
+            errorMessage = "請先選擇專案"
+            return false
+        }
+
+        isMutating = true
+        errorMessage = nil
+        feedbackMessage = nil
+        defer { isMutating = false }
+
+        let closingName = boards.first(where: { $0.boardId == boardId })?.name ?? boardId
+        do {
+            let result = try await agentUseCase.closeBoard(
+                input: CloseBoardInputDto(projectId: scopedProjectId, boardId: boardId)
+            )
+            let remaining = boards.filter { $0.boardId != boardId }
+            boardTabsDomain = boardTabsDomain.applying(boards: remaining)
+            if result.stoppedAgentIds.isEmpty {
+                feedbackMessage = "已關閉 Board：\(closingName)"
+            } else {
+                feedbackMessage = "已關閉 Board：\(closingName)（已停止 \(result.stoppedAgentIds.count) 個 Agent）"
+            }
+            await reload()
+            return true
+        } catch is CancellationError {
+            return false
+        } catch let domainError as DomainError {
+            errorMessage = domainError.userMessage
+            await connectionViewModel.handleAuthorizationFailureIfNeeded(domainError)
+            return false
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -152,7 +336,9 @@ public final class AgentsViewModel {
     }
 
     public func makeStartAgentViewModel(for project: ProjectDto) -> StartAgentViewModel {
-        StartAgentViewModel(project: project) { [weak self] input in
+        let targetBoard = boardTabsDomain.startAgentBoardName
+        let displayBoardName = boardTabsDomain.shownBoard?.name ?? "Main"
+        return StartAgentViewModel(project: project, board: targetBoard, boardDisplayName: displayBoardName) { [weak self] input in
             guard let self else { return nil }
             let started = await self.startAgent(input: input)
             if started != nil {

@@ -226,13 +226,21 @@ public struct StartAgentView: View {
                     .lineLimit(1)
             }
             Spacer()
-            if !viewModel.project.currentBranch.isEmpty {
+            HStack(spacing: 6) {
                 CajexPillView(
-                    viewModel.project.currentBranch,
-                    foreground: palette.cyan,
-                    background: palette.cyanSoft,
-                    isMonospaced: true
+                    viewModel.boardDisplayName,
+                    foreground: palette.amber,
+                    background: palette.amberSoft,
+                    border: palette.amberBorder
                 )
+                if !viewModel.project.currentBranch.isEmpty {
+                    CajexPillView(
+                        viewModel.project.currentBranch,
+                        foreground: palette.cyan,
+                        background: palette.cyanSoft,
+                        isMonospaced: true
+                    )
+                }
             }
         }
         .padding(12)

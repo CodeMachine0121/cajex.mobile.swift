@@ -5,6 +5,8 @@ import CajexDomain
 struct QuickCommandSheet: View {
     enum CommandAction: String, Identifiable {
         case startAgent
+        case openBoard
+        case closeBoard
         case switchProject
         case toggleFreezeCurrent
         case freezeAll
@@ -30,6 +32,7 @@ struct QuickCommandSheet: View {
 
     let activeProjectName: String?
     let canStartAgent: Bool
+    let canCloseBoard: Bool
     let isCurrentProjectFrozen: Bool
     let onSelect: (CommandAction) -> Void
     let onDismiss: () -> Void
@@ -120,6 +123,10 @@ struct QuickCommandSheet: View {
         if activeProjectName != nil {
             if canStartAgent {
                 list.append(CommandItem(action: .startAgent, icon: "play.fill", title: "啟動 Agent", isDestructive: false))
+            }
+            list.append(CommandItem(action: .openBoard, icon: "rectangle.stack.badge.plus", title: "開啟 Board", isDestructive: false))
+            if canCloseBoard {
+                list.append(CommandItem(action: .closeBoard, icon: "xmark.rectangle", title: "關閉 Board", isDestructive: true))
             }
             list.append(CommandItem(
                 action: .toggleFreezeCurrent,
