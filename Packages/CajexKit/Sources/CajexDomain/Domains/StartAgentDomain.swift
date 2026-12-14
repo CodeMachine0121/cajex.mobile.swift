@@ -10,13 +10,15 @@ public struct StartAgentDomain: Equatable, Sendable {
     public let program: AgentProgramVo
     public let permissionLevel: AgentPermissionLevelVo
     public let workingDirectoryInput: String
+    public let board: String
 
     public init(
         project: ProjectDto,
         name: String = "mobile-agent",
         program: AgentProgramVo = .claudeCode,
         permissionLevel: AgentPermissionLevelVo = .approveEdits,
-        workingDirectoryInput: String = ""
+        workingDirectoryInput: String = "",
+        board: String = ""
     ) {
         self.project = project
         self.name = name
@@ -24,6 +26,7 @@ public struct StartAgentDomain: Equatable, Sendable {
         self.permissionLevel = AgentProgramCapabilityDomain(program: program)
             .resolvePermissionLevel(permissionLevel)
         self.workingDirectoryInput = workingDirectoryInput
+        self.board = board.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public var capability: AgentProgramCapabilityDomain {
@@ -61,7 +64,8 @@ public struct StartAgentDomain: Equatable, Sendable {
             name: newName,
             program: program,
             permissionLevel: permissionLevel,
-            workingDirectoryInput: workingDirectoryInput
+            workingDirectoryInput: workingDirectoryInput,
+            board: board
         )
     }
 
@@ -71,7 +75,8 @@ public struct StartAgentDomain: Equatable, Sendable {
             name: name,
             program: newProgram,
             permissionLevel: permissionLevel,
-            workingDirectoryInput: workingDirectoryInput
+            workingDirectoryInput: workingDirectoryInput,
+            board: board
         )
     }
 
@@ -81,7 +86,8 @@ public struct StartAgentDomain: Equatable, Sendable {
             name: name,
             program: program,
             permissionLevel: newPermissionLevel,
-            workingDirectoryInput: workingDirectoryInput
+            workingDirectoryInput: workingDirectoryInput,
+            board: board
         )
     }
 
@@ -91,7 +97,19 @@ public struct StartAgentDomain: Equatable, Sendable {
             name: name,
             program: program,
             permissionLevel: permissionLevel,
-            workingDirectoryInput: newWorkingDirectory
+            workingDirectoryInput: newWorkingDirectory,
+            board: board
+        )
+    }
+
+    public func updatingBoard(_ newBoard: String) -> StartAgentDomain {
+        StartAgentDomain(
+            project: project,
+            name: name,
+            program: program,
+            permissionLevel: permissionLevel,
+            workingDirectoryInput: workingDirectoryInput,
+            board: newBoard
         )
     }
 
@@ -102,7 +120,8 @@ public struct StartAgentDomain: Equatable, Sendable {
             name: trimmedName,
             workingDirectory: resolvedWorkingDirectory,
             program: program.rawValue,
-            permissionLevel: permissionLevel.rawValue
+            permissionLevel: permissionLevel.rawValue,
+            board: board
         )
     }
 }

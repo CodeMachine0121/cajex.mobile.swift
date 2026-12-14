@@ -6,4 +6,5 @@ struct StartAgentRequestWire: Encodable {
     let workingDirectory: String
     let command: String
     let permissionLevel: String
+    let board: String
 }

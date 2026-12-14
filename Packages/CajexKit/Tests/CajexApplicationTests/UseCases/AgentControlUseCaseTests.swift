@@ -181,4 +181,84 @@ struct AgentControlUseCaseTests {
         #expect(recorded.sendInputCallCount + recorded.startedAgentInputs.count == 1)
         #expect(node.rebuildCallCount == 0)
     }
+
+    @Test("啟動 Agent 時會 trim 並傳遞指定的 Board 名稱")
+    func startAgentTrimsAndForwardsBoard() async throws {
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+
+        _ = try await useCase.startAgent(
+            input: StartAgentInputDto(
+                projectId: "p1",
+                name: "worker",
+                workingDirectory: "/repo",
+                program: "codex",
+                permissionLevel: "auto",
+                board: "  release  "
+            )
+        )
+
+        #expect(daemon.recorded.startedAgentInputs.first?.board == "release")
+    }
+
+    @Test("列出、開啟與關閉 Board 應正確呼叫 Daemon")
+    func listOpenAndCloseBoards() async throws {
+        let daemon = MockDaemonProxy {
+            $0.listBoardsResult = .success([
+                BoardDto(boardId: "", projectId: "p1", name: "Main"),
+                BoardDto(boardId: "brd-1", projectId: "p1", name: "search"),
+            ])
+            $0.openBoardResult = .success(BoardDto(boardId: "brd-2", projectId: "p1", name: "release"))
+            $0.closeBoardResult = .success(CloseBoardResultDto(stoppedAgentIds: ["a1"]))
+        }
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+
+        let boards = try await useCase.listBoards(projectId: "p1")
+        let opened = try await useCase.openBoard(input: OpenBoardInputDto(projectId: "p1", name: "  release  "))
+        let closed = try await useCase.closeBoard(input: CloseBoardInputDto(projectId: "p1", boardId: "brd-2"))
+
+        #expect(boards.count == 2)
+        #expect(opened.boardId == "brd-2")
+        #expect(closed == CloseBoardResultDto(stoppedAgentIds: ["a1"]))
+        #expect(daemon.recorded.listBoardsCalls.first?.projectId == "p1")
+        #expect(daemon.recorded.listBoardsCalls.first?.includeClosed == false)
+        #expect(daemon.recorded.openBoardCalls.first?.name == "release")
+        #expect(daemon.recorded.closeBoardCalls.first?.boardId == "brd-2")
+    }
+
+    @Test("嘗試關閉 Main Board 時，應在本地直接拒絕且不呼叫 Daemon")
+    func closeMainBoardIsRefusedLocally() async {
+        let daemon = MockDaemonProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository)
+
+        await #expect(throws: DomainError.failedPrecondition("the Main board cannot be closed")) {
+            _ = try await useCase.closeBoard(input: CloseBoardInputDto(projectId: "p1", boardId: ""))
+        }
+        #expect(daemon.recorded.closeBoardCalls.isEmpty)
+    }
+
+    @Test("開啟與關閉 Board 為非冪等操作，遇本機代理失效時不重送")
+    func openAndCloseBoardAreNotRetriedAfterProxyFailure() async {
+        let failure = DomainError.tailnetProxyUnreachable("connection refused")
+        let daemon = MockDaemonProxy {
+            $0.openBoardResult = .failure(failure)
+            $0.closeBoardResult = .failure(failure)
+        }
+        let node = MockTailscaleNodeProxy()
+        let repository = MockCredentialRepository(stored: SavedConnections(credentials: [makeCredential()]))
+        let useCase = makeUseCases(daemon: daemon, repository: repository, node: node)
+
+        await #expect(throws: failure) {
+            _ = try await useCase.openBoard(input: OpenBoardInputDto(projectId: "p1", name: "release"))
+        }
+        await #expect(throws: failure) {
+            _ = try await useCase.closeBoard(input: CloseBoardInputDto(projectId: "p1", boardId: "brd-1"))
+        }
+        #expect(daemon.recorded.openBoardCalls.count == 1)
+        #expect(daemon.recorded.closeBoardCalls.count == 1)
+        #expect(node.rebuildCallCount == 0)
+    }
 }

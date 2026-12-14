@@ -17,11 +17,24 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
         var startAgentResult: Result<AgentDto, DomainError>?
         var streamedOutputChunks: [Data] = []
         var agentStatus: AgentStatusVo = .running
+        var getAgentResult: Result<AgentDto, DomainError>?
         var sentInputs: [SendAgentInputDto] = []
         /// Each `SendInput` call waits this long before returning, to model a slow mobile link.
         var sendInputDelay: Duration = .zero
         var resizeInputs: [ResizeAgentInputDto] = []
         var agentListSnapshot = AgentListSnapshotDto(agents: [], frozenProjectIds: [])
+        var listBoardsResult: Result<[BoardDto], DomainError> = .success([
+            BoardDto(boardId: "", projectId: "p1", name: "Main")
+        ])
+        var openBoardResult: Result<BoardDto, DomainError> = .success(
+            BoardDto(boardId: "brd-new", projectId: "p1", name: "release", createdAtUnixMilli: 1_700_000_000_000)
+        )
+        var closeBoardResult: Result<CloseBoardResultDto, DomainError> = .success(
+            CloseBoardResultDto(stoppedAgentIds: [])
+        )
+        var listBoardsCalls: [(projectId: String, includeClosed: Bool)] = []
+        var openBoardCalls: [(projectId: String, name: String)] = []
+        var closeBoardCalls: [(projectId: String, boardId: String)] = []
         var pairedEndpoints: [String] = []
     }
 
@@ -99,8 +112,12 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
     }
 
     func getAgent(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) async throws -> AgentDto {
-        let status = state.withLock { $0.agentStatus }
-        return AgentDto(agentId: agentId, projectId: "p1", name: "a1", workingDirectory: "/tmp", program: "codex", status: status)
+        try state.withLock {
+            if let configured = $0.getAgentResult {
+                return try configured.get()
+            }
+            return AgentDto(agentId: agentId, projectId: "p1", name: "a1", workingDirectory: "/tmp", program: "codex", status: $0.agentStatus)
+        }
     }
 
     func startAgent(endpoint: DaemonEndpointVo, accessToken: String, input: StartAgentInputDto) async throws -> AgentDto {
@@ -153,6 +170,27 @@ final class MockFeatureDaemonProxy: IDaemonProxy, Sendable {
 
     func thawProjects(endpoint: DaemonEndpointVo, accessToken: String, projectId: String?, thawAll: Bool) async throws -> ProjectFreezeResultDto {
         ProjectFreezeResultDto(projectIds: [], agentCount: 0)
+    }
+
+    func listBoards(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, includeClosed: Bool) async throws -> [BoardDto] {
+        try state.withLock {
+            $0.listBoardsCalls.append((projectId: projectId, includeClosed: includeClosed))
+            return try $0.listBoardsResult.get()
+        }
+    }
+
+    func openBoard(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, name: String) async throws -> BoardDto {
+        try state.withLock {
+            $0.openBoardCalls.append((projectId: projectId, name: name))
+            return try $0.openBoardResult.get()
+        }
+    }
+
+    func closeBoard(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, boardId: String) async throws -> CloseBoardResultDto {
+        try state.withLock {
+            $0.closeBoardCalls.append((projectId: projectId, boardId: boardId))
+            return try $0.closeBoardResult.get()
+        }
     }
 
     func stopDaemon(endpoint: DaemonEndpointVo, accessToken: String) async throws -> Int32 { 1 }

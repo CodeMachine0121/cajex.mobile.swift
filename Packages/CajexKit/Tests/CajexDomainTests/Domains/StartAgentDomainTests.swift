@@ -190,4 +190,19 @@ struct StartAgentDomainTests {
 
         #expect(agent.permissionLevelDisplayLabel == scenario.expectedLabel)
     }
+
+    @Test("指定 Board 名稱時，會 trim 後帶入 StartAgentInputDto")
+    func boardNameIsTrimmedAndPreservedAcrossUpdates() {
+        let domain = StartAgentDomain(project: project, board: "  release  ")
+            .updatingName("worker")
+            .updatingProgram(.codex)
+            .updatingPermissionLevel(.auto)
+            .updatingWorkingDirectory("/repo/work")
+
+        #expect(domain.board == "release")
+        #expect(domain.toInputDto().board == "release")
+
+        let updated = domain.updatingBoard("  search ")
+        #expect(updated.toInputDto().board == "search")
+    }
 }

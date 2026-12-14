@@ -292,7 +292,8 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
                 name: input.name,
                 workingDirectory: input.workingDirectory,
                 command: input.program,
-                permissionLevel: input.permissionLevel
+                permissionLevel: input.permissionLevel,
+                board: input.board
             ),
             accessToken: accessToken
         )
@@ -469,6 +470,54 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
         return response.toDto()
     }
 
+    public func listBoards(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        includeClosed: Bool
+    ) async throws -> [BoardDto] {
+        let response: ListBoardsWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.agent.v1.AgentService/ListBoards",
+            body: ListBoardsRequestWire(projectId: projectId, includeClosed: includeClosed),
+            accessToken: accessToken
+        )
+        return (response.boards ?? []).map { $0.toDto() }
+    }
+
+    public func openBoard(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        name: String
+    ) async throws -> BoardDto {
+        let response: OpenBoardWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.agent.v1.AgentService/OpenBoard",
+            body: OpenBoardRequestWire(projectId: projectId, name: name),
+            accessToken: accessToken
+        )
+        guard let board = response.board else {
+            throw DomainError.serverError("開啟 Board 後 Daemon 未回傳資料")
+        }
+        return board.toDto()
+    }
+
+    public func closeBoard(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        boardId: String
+    ) async throws -> CloseBoardResultDto {
+        let response: CloseBoardWire = try await unary(
+            endpoint: endpoint,
+            procedure: "/cajex.agent.v1.AgentService/CloseBoard",
+            body: CloseBoardRequestWire(projectId: projectId, boardId: boardId),
+            accessToken: accessToken
+        )
+        return response.toDto()
+    }
+
     public func stopDaemon(endpoint: DaemonEndpointVo, accessToken: String) async throws -> Int32 {
         let response: StopDaemonWire = try await unary(
             endpoint: endpoint,
@@ -575,6 +624,8 @@ public final class DaemonProxy: IDaemonProxy, Sendable {
             return .permissionDenied(message)
         case "not_found":
             return .notFound(message)
+        case "already_exists":
+            return .alreadyExists(message)
         case "failed_precondition":
             return .failedPrecondition(message)
         case "invalid_argument":

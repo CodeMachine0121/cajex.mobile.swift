@@ -12,7 +12,10 @@ public struct AgentDto: Equatable, Identifiable, Hashable, Sendable {
     public let permissionLevel: String
     public let status: AgentStatusVo
     public let exitCode: Int32?
+    public let exitReason: AgentExitReasonVo
     public let createdAtUnixMilli: Int64
+    public let boardId: String
+    public let boardName: String
 
     public init(
         agentId: String,
@@ -25,7 +28,10 @@ public struct AgentDto: Equatable, Identifiable, Hashable, Sendable {
         permissionLevel: String = "",
         status: AgentStatusVo,
         exitCode: Int32? = nil,
-        createdAtUnixMilli: Int64 = 0
+        exitReason: AgentExitReasonVo = .unspecified,
+        createdAtUnixMilli: Int64 = 0,
+        boardId: String = "",
+        boardName: String = ""
     ) {
         self.agentId = agentId
         self.projectId = projectId
@@ -37,7 +43,10 @@ public struct AgentDto: Equatable, Identifiable, Hashable, Sendable {
         self.permissionLevel = permissionLevel
         self.status = status
         self.exitCode = exitCode
+        self.exitReason = exitReason
         self.createdAtUnixMilli = createdAtUnixMilli
+        self.boardId = boardId
+        self.boardName = boardName
     }
 
     /// Human-readable permission level label consistent with `AgentPermissionLevelVo`,

@@ -28,6 +28,9 @@ public protocol IDaemonProxy: Sendable {
     func streamAgentOutput(endpoint: DaemonEndpointVo, accessToken: String, agentId: String) -> AsyncThrowingStream<Data, Error>
     func freezeProjects(endpoint: DaemonEndpointVo, accessToken: String, projectId: String?, freezeAll: Bool) async throws -> ProjectFreezeResultDto
     func thawProjects(endpoint: DaemonEndpointVo, accessToken: String, projectId: String?, thawAll: Bool) async throws -> ProjectFreezeResultDto
+    func listBoards(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, includeClosed: Bool) async throws -> [BoardDto]
+    func openBoard(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, name: String) async throws -> BoardDto
+    func closeBoard(endpoint: DaemonEndpointVo, accessToken: String, projectId: String, boardId: String) async throws -> CloseBoardResultDto
 
     func stopDaemon(endpoint: DaemonEndpointVo, accessToken: String) async throws -> Int32
 }

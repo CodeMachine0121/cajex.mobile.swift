@@ -77,6 +77,7 @@ struct DaemonProxyTests {
         .init(testDescription: "配對碼無效", stub: .response(statusCode: 401, body: Data(#"{"code":"unauthenticated","message":"invalid pairing code"}"#.utf8)), expected: .pairingCodeInvalid),
         .init(testDescription: "Token 失效", stub: .response(statusCode: 401, body: Data(#"{"code":"unauthenticated","message":"token expired"}"#.utf8)), expected: .unauthenticated("token expired")),
         .init(testDescription: "找不到資源", stub: .response(statusCode: 404, body: Data(#"{"code":"not_found","message":"no project"}"#.utf8)), expected: .notFound("no project")),
+        .init(testDescription: "資源已存在", stub: .response(statusCode: 409, body: Data(#"{"code":"already_exists","message":"board name already taken"}"#.utf8)), expected: .alreadyExists("board name already taken")),
         .init(testDescription: "無效參數（非配對端點）", stub: .response(statusCode: 400, body: Data(#"{"code":"invalid_argument","message":"invalid project id"}"#.utf8)), expected: .invalidArgument("invalid project id")),
         .init(testDescription: "無 Connect 錯誤本文的 403", stub: .response(statusCode: 403, body: Data()), expected: .permissionDenied("權限不足 (HTTP 403)")),
         .init(testDescription: "伺服器錯誤", stub: .response(statusCode: 500, body: Data()), expected: .serverError("HTTP 500")),
@@ -472,5 +473,126 @@ struct DaemonProxyTests {
             path: "Sources/App.swift"
         )
         #expect(MockURLProtocol.recordedRequests(host: unmarkFixture.host).first?.path == "/cajex.change.v1.ChangeService/UnmarkViewed")
+    }
+
+    @Test("ListBoards：呼叫 AgentService/ListBoards 並解析 Main 與開啟的 Boards")
+    func listBoardsDecodesResponse() async throws {
+        let body = #"""
+        {
+          "boards": [
+            {"boardId": "", "projectId": "p1", "name": "Main", "createdAtUnixMilli": "0"},
+            {"boardId": "brd-1", "projectId": "p1", "name": "search", "createdAtUnixMilli": "1700000001000"},
+            {"boardId": "brd-2", "projectId": "p1", "name": "billing", "createdAtUnixMilli": "1700000002000", "closedAtUnixMilli": "1700000009000"}
+          ]
+        }
+        """#
+        let fixture = try makeFixture(stub: jsonStub(200, body))
+
+        let boards = try await fixture.proxy.listBoards(
+            endpoint: fixture.endpoint,
+            accessToken: "tok",
+            projectId: "p1",
+            includeClosed: true
+        )
+
+        let request = try #require(MockURLProtocol.recordedRequests(host: fixture.host).first)
+        #expect(request.path == "/cajex.agent.v1.AgentService/ListBoards")
+        let requestBody = try #require(request.body.flatMap { String(data: $0, encoding: .utf8) })
+        #expect(requestBody.contains(#""projectId":"p1""#))
+        #expect(requestBody.contains(#""includeClosed":true"#))
+        #expect(boards == [
+            BoardDto(boardId: "", projectId: "p1", name: "Main", createdAtUnixMilli: 0, closedAtUnixMilli: 0),
+            BoardDto(boardId: "brd-1", projectId: "p1", name: "search", createdAtUnixMilli: 1_700_000_001_000, closedAtUnixMilli: 0),
+            BoardDto(boardId: "brd-2", projectId: "p1", name: "billing", createdAtUnixMilli: 1_700_000_002_000, closedAtUnixMilli: 1_700_000_009_000),
+        ])
+    }
+
+    @Test("OpenBoard：呼叫 AgentService/OpenBoard 並回傳建立的 Board")
+    func openBoardSendsNameAndDecodesBoard() async throws {
+        let body = #"{"board":{"boardId":"brd-9","projectId":"p1","name":"release","createdAtUnixMilli":"1700000005000"}}"#
+        let fixture = try makeFixture(stub: jsonStub(200, body))
+
+        let board = try await fixture.proxy.openBoard(
+            endpoint: fixture.endpoint,
+            accessToken: "tok",
+            projectId: "p1",
+            name: "release"
+        )
+
+        let request = try #require(MockURLProtocol.recordedRequests(host: fixture.host).first)
+        #expect(request.path == "/cajex.agent.v1.AgentService/OpenBoard")
+        let requestBody = try #require(request.body.flatMap { String(data: $0, encoding: .utf8) })
+        #expect(requestBody.contains(#""projectId":"p1""#))
+        #expect(requestBody.contains(#""name":"release""#))
+        #expect(board == BoardDto(boardId: "brd-9", projectId: "p1", name: "release", createdAtUnixMilli: 1_700_000_005_000))
+    }
+
+    @Test("CloseBoard：以 boardId 呼叫 AgentService/CloseBoard 並回傳停止的 Agent 清單")
+    func closeBoardSendsBoardIdAndDecodesStoppedAgents() async throws {
+        let fixture = try makeFixture(stub: jsonStub(200, #"{"stoppedAgentIds":["ag-1","ag-2"]}"#))
+
+        let result = try await fixture.proxy.closeBoard(
+            endpoint: fixture.endpoint,
+            accessToken: "tok",
+            projectId: "p1",
+            boardId: "brd-9"
+        )
+
+        let request = try #require(MockURLProtocol.recordedRequests(host: fixture.host).first)
+        #expect(request.path == "/cajex.agent.v1.AgentService/CloseBoard")
+        let requestBody = try #require(request.body.flatMap { String(data: $0, encoding: .utf8) })
+        #expect(requestBody.contains(#""projectId":"p1""#))
+        #expect(requestBody.contains(#""boardId":"brd-9""#))
+        #expect(!requestBody.contains(#""name""#))
+        #expect(result == CloseBoardResultDto(stoppedAgentIds: ["ag-1", "ag-2"]))
+    }
+
+    @Test("ListAgents 與 StartAgent：解析 Agent 的 boardId/boardName/exitReason，並送出 StartAgent.board")
+    func agentBoardFieldsAndStartAgentBoard() async throws {
+        let listBody = #"""
+        {
+          "agents": [
+            {
+              "agentId": "ag-1",
+              "projectId": "p1",
+              "name": "lead",
+              "workingDirectory": "/repo",
+              "program": "codex",
+              "status": "AGENT_STATUS_EXITED",
+              "exitCode": 1,
+              "exitReason": "EXIT_REASON_PROCESS_EXITED",
+              "boardId": "brd-1",
+              "boardName": "search"
+            }
+          ]
+        }
+        """#
+        let listFixture = try makeFixture(stub: jsonStub(200, listBody))
+        let snapshot = try await listFixture.proxy.listAgents(endpoint: listFixture.endpoint, accessToken: "tok", projectId: "p1")
+        let agent = try #require(snapshot.agents.first)
+        #expect(agent.boardId == "brd-1")
+        #expect(agent.boardName == "search")
+        #expect(agent.exitReason == .processExited)
+        #expect(agent.exitCode == 1)
+
+        let startBody = #"{"agent":{"agentId":"ag-2","projectId":"p1","name":"worker","workingDirectory":"/repo","program":"codex","status":"AGENT_STATUS_RUNNING","boardId":"brd-1","boardName":"search"}}"#
+        let startFixture = try makeFixture(stub: jsonStub(200, startBody))
+        let started = try await startFixture.proxy.startAgent(
+            endpoint: startFixture.endpoint,
+            accessToken: "tok",
+            input: StartAgentInputDto(
+                projectId: "p1",
+                name: "worker",
+                workingDirectory: "/repo",
+                program: "codex",
+                permissionLevel: "auto",
+                board: "search"
+            )
+        )
+        let startRequest = try #require(MockURLProtocol.recordedRequests(host: startFixture.host).first)
+        let startRequestBody = try #require(startRequest.body.flatMap { String(data: $0, encoding: .utf8) })
+        #expect(startRequestBody.contains(#""board":"search""#))
+        #expect(started.boardId == "brd-1")
+        #expect(started.boardName == "search")
     }
 }

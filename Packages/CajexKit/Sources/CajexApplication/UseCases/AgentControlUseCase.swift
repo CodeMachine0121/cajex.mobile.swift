@@ -39,7 +39,8 @@ public actor AgentControlUseCase {
             name: input.name.trimmingCharacters(in: .whitespacesAndNewlines),
             workingDirectory: input.workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines),
             program: trimmedProgram,
-            permissionLevel: resolvedPermission
+            permissionLevel: resolvedPermission,
+            board: input.board.trimmingCharacters(in: .whitespacesAndNewlines)
         )
 
         let key = "start-agent:\(normalizedInput.projectId):\(normalizedInput.name)"
@@ -117,6 +118,55 @@ public actor AgentControlUseCase {
                 accessToken: token,
                 projectId: projectId,
                 thawAll: thawAll
+            )
+        }
+    }
+
+    /// Lists open Boards (or all Boards when `includeClosed` is true) for one Project, Main first.
+    public func listBoards(projectId: String, includeClosed: Bool = false) async throws -> [BoardDto] {
+        try await connectionUseCase.executeAuthorized(isIdempotent: true) { endpoint, token in
+            try await daemonProxy.listBoards(
+                endpoint: endpoint,
+                accessToken: token,
+                projectId: projectId,
+                includeClosed: includeClosed
+            )
+        }
+    }
+
+    /// Opens a new named Board in a Project. Non-idempotent: guarded against duplicate submissions.
+    public func openBoard(input: OpenBoardInputDto) async throws -> BoardDto {
+        let trimmedName = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = "open-board:\(input.projectId):\(trimmedName.lowercased())"
+        try nonIdempotentGuard.begin(operationKey: key, label: "開啟 Board")
+        defer { nonIdempotentGuard.finish(operationKey: key) }
+
+        return try await connectionUseCase.executeAuthorized(isIdempotent: false) { endpoint, token in
+            try await daemonProxy.openBoard(
+                endpoint: endpoint,
+                accessToken: token,
+                projectId: input.projectId,
+                name: trimmedName
+            )
+        }
+    }
+
+    /// Closes an open Board by its identifier and stops every live or queued Agent on it.
+    /// Main (`boardId == ""`) cannot be closed. Non-idempotent: never auto-retried.
+    public func closeBoard(input: CloseBoardInputDto) async throws -> CloseBoardResultDto {
+        guard !input.boardId.isEmpty else {
+            throw DomainError.failedPrecondition("the Main board cannot be closed")
+        }
+        let key = "close-board:\(input.projectId):\(input.boardId)"
+        try nonIdempotentGuard.begin(operationKey: key, label: "關閉 Board")
+        defer { nonIdempotentGuard.finish(operationKey: key) }
+
+        return try await connectionUseCase.executeAuthorized(isIdempotent: false) { endpoint, token in
+            try await daemonProxy.closeBoard(
+                endpoint: endpoint,
+                accessToken: token,
+                projectId: input.projectId,
+                boardId: input.boardId
             )
         }
     }

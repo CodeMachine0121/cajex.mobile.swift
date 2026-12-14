@@ -37,6 +37,15 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
         var thawProjectsResult: Result<ProjectFreezeResultDto, DomainError> = .success(
             ProjectFreezeResultDto(projectIds: ["p1"], agentCount: 1)
         )
+        var listBoardsResult: Result<[BoardDto], DomainError> = .success([
+            BoardDto(boardId: "", projectId: "p1", name: "Main")
+        ])
+        var openBoardResult: Result<BoardDto, DomainError> = .success(
+            BoardDto(boardId: "brd-1", projectId: "p1", name: "release", createdAtUnixMilli: 1_700_000_000_000)
+        )
+        var closeBoardResult: Result<CloseBoardResultDto, DomainError> = .success(
+            CloseBoardResultDto(stoppedAgentIds: [])
+        )
         var sendInputResult: Result<Void, DomainError> = .success(())
         var startAgentResult: Result<AgentDto, DomainError>?
         var stopDaemonResult: Result<Int32, DomainError> = .success(1)
@@ -58,6 +67,9 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
         var unmarkedViewedPaths: [String] = []
         var freezeCalls: [(projectId: String?, all: Bool)] = []
         var thawCalls: [(projectId: String?, all: Bool)] = []
+        var listBoardsCalls: [(projectId: String, includeClosed: Bool)] = []
+        var openBoardCalls: [(projectId: String, name: String)] = []
+        var closeBoardCalls: [(projectId: String, boardId: String)] = []
         var sendInputCallCount = 0
         var sentInputs: [SendAgentInputDto] = []
         var resizeInputs: [ResizeAgentInputDto] = []
@@ -258,6 +270,42 @@ final class MockDaemonProxy: IDaemonProxy, Sendable {
         try state.withLock {
             $0.thawCalls.append((projectId: projectId, all: thawAll))
             return try $0.thawProjectsResult.get()
+        }
+    }
+
+    func listBoards(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        includeClosed: Bool
+    ) async throws -> [BoardDto] {
+        try state.withLock {
+            $0.listBoardsCalls.append((projectId: projectId, includeClosed: includeClosed))
+            return try $0.listBoardsResult.get()
+        }
+    }
+
+    func openBoard(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        name: String
+    ) async throws -> BoardDto {
+        try state.withLock {
+            $0.openBoardCalls.append((projectId: projectId, name: name))
+            return try $0.openBoardResult.get()
+        }
+    }
+
+    func closeBoard(
+        endpoint: DaemonEndpointVo,
+        accessToken: String,
+        projectId: String,
+        boardId: String
+    ) async throws -> CloseBoardResultDto {
+        try state.withLock {
+            $0.closeBoardCalls.append((projectId: projectId, boardId: boardId))
+            return try $0.closeBoardResult.get()
         }
     }
 

@@ -15,6 +15,7 @@ public enum DomainError: Error, Equatable, Sendable {
     case unauthenticated(String)
     case permissionDenied(String)
     case notFound(String)
+    case alreadyExists(String)
     case failedPrecondition(String)
     case duplicateOperationInFlight(String)
     case networkTimeout(String)
@@ -43,6 +44,8 @@ public enum DomainError: Error, Equatable, Sendable {
             return "操作權限不足：\(detail)"
         case .notFound(let detail):
             return "找不到目標資源：\(detail)"
+        case .alreadyExists(let detail):
+            return "資源已存在：\(detail)"
         case .failedPrecondition(let detail):
             return "目前狀態無法執行此操作：\(detail)"
         case .duplicateOperationInFlight(let operation):
