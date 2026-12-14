@@ -18,7 +18,7 @@ Verdicts:
 
 | Verdict | Inventory rows |
 | :--- | :--- |
-| OK | 71 (includes the two Viewed toggles and the remaining Enter / Ctrl+C quick keys, decided below, and the new "已結束 (N)" row) |
+| OK | 76 (includes the two Viewed toggles, the remaining Enter / Ctrl+C quick keys, the "已結束 (N)" row, and the Board picker / open / close controls) |
 | UNBACKED | 2 (the Agent detail input field / send button, and its quick keys, only while the agent is `queued`; fixed) |
 | OUT OF SCOPE | 0 (merge / remove worktree were already removed on `main`) |
 | DECISION | 0 (all three decided: see "Product decisions") |
@@ -55,12 +55,21 @@ Verification of the queued-agent fix: `swift test` in `Packages/CajexKit` passed
 -destination 'generic/platform=iOS Simulator' build` succeeded. The queued-state UI was not exercised on a simulator
 or a live daemon.
 
+- Boards on the Agents tab and command sheet:
+  - Horizontally scrolling Board picker above the agent list shows Main first, then open Boards in open order, with
+    live agent counts, warning colour (frozen or failed exit), and `✓` when every agent has ended.
+  - Starting an agent sends `StartAgentRequest.board` for the shown Board (blank for Main).
+  - "開啟 Board" prompts for a name and calls `AgentService/OpenBoard`; "關閉 Board" confirms with the count of
+    affected live/queued agents and calls `AgentService/CloseBoard` by `board_id`. Main offers no close control and is
+    refused locally as well as by the daemon.
+  - Opening a deep link or notification for an agent switches to that agent's Board.
+
 ## Daemon RPCs the app calls
 
-All 22 procedures in `DaemonProxy` exist in `proto/cajex/*/v1/*.proto`, have a Connect handler in
-`internal/*/delivery.go`, and are reachable from a paired phone: the three public ones are in
-`remotePublicProcedures` and the rest in `remoteAllowedProcedures` (`cmd/cajex/daemon.go:144-182`). Every other
-daemon procedure fails closed as `PermissionDenied` for remote devices.
+All 25 procedures in `DaemonProxy` exist in `proto/cajex/*/v1/*.proto`, have a Connect handler in
+`internal/*/delivery.go` (or `internal/agent/board_delivery.go`), and are reachable from a paired phone: the three
+public ones are in `remotePublicProcedures` and the rest in `remoteAllowedProcedures` (`cmd/cajex/daemon.go:145-185`).
+Every other daemon procedure fails closed as `PermissionDenied` for remote devices.
 
 | Procedure | Daemon handler | Remote access |
 | :--- | :--- | :--- |
@@ -76,6 +85,7 @@ daemon procedure fails closed as `PermissionDenied` for remote devices.
 | `AgentService/ListAgents` / `GetAgent` / `StartAgent` / `StopAgent` | `internal/agent/delivery.go:122/180/95/192` | allowed |
 | `AgentService/SendInput` / `StreamOutput` | `internal/agent/delivery.go:204/230` | allowed |
 | `AgentService/FreezeProjects` / `ThawProjects` | `internal/agent/delivery.go:162/171` (SIGSTOP / SIGCONT the project's agents) | allowed |
+| `AgentService/ListBoards` / `OpenBoard` / `CloseBoard` | `internal/agent/board_delivery.go:57/78/95` | allowed |
 | `DaemonService/StopDaemon` | `internal/daemon/delivery.go:32` | allowed |
 
 No control calls a procedure that is missing, stubbed, or not reachable remotely. The merge / remove-worktree
@@ -131,7 +141,9 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 | Control | File:line | Verdict | Evidence | Fix applied |
 | :--- | :--- | :--- | :--- | :--- |
 | Search field | `QuickCommandSheet.swift:46` | OK | Local filter | — |
-| "啟動 Agent" | `QuickCommandSheet.swift:120` | OK | Opens Start Agent sheet → `StartAgent` | Hidden when the active project is not open (decision 3) |
+| "啟動 Agent" | `QuickCommandSheet.swift:120` | OK | Opens Start Agent sheet → `StartAgent` (on the shown Board) | Hidden when the active project is not open (decision 3) |
+| "開啟 Board" | `QuickCommandSheet.swift` | OK | Name prompt → `AgentService/OpenBoard` | — |
+| "關閉 Board" + confirm | `QuickCommandSheet.swift` | OK | `AgentService/CloseBoard` (by `board_id`); hidden when Main is shown | — |
 | "凍結專案" / "解除凍結專案" | `QuickCommandSheet.swift:121` | OK | `FreezeProjects` / `ThawProjects` (one project) | — |
 | "切換專案" / "前往 Review" / "切換主機" / "回到主機列表" | `QuickCommandSheet.swift:128-134` | OK | Local navigation | — |
 | "重新同步" | `QuickCommandSheet.swift:130` | OK | `ListProjects`, `ListAgents`, `ListWorktrees`, `ListChanges` | — |
@@ -166,6 +178,9 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 
 | Control | File:line | Verdict | Evidence | Fix applied |
 | :--- | :--- | :--- | :--- | :--- |
+| Board picker tabs | `AgentsListView.swift` | OK | Local selection over `AgentService/ListBoards`; filters agents to the shown Board | — |
+| Board "+" ("開啟 Board") + name prompt | `AgentsListView.swift` | OK | `AgentService/OpenBoard` | — |
+| Board close button / context menu "關閉 Board" + confirm | `AgentsListView.swift` | OK | `AgentService/CloseBoard` (by `board_id`); never shown for Main | — |
 | Filter pills | `AgentsListView.swift:147` | OK | Local filter | "已結束" pill removed; pills cover active agents only (decision 4) |
 | "已結束 (N)" row | added in `41c1fc3` | OK | Local; expands the exited agents | New (decision 4) |
 | "啟動新 Agent（project）" | `AgentsListView.swift:47` | OK | Opens Start Agent sheet | Hidden when the project is not open (decision 3) |
@@ -174,7 +189,7 @@ Paths are relative to `Packages/CajexKit/Sources/CajexFeatures/`. Line numbers a
 | Pull to refresh | `AgentsListView.swift:104` | OK | `ListAgents` | — |
 | Feedback ✕ | `AgentsListView.swift:303` | OK | Local | — |
 | Start sheet: name, Program picker, permission picker, working directory | `StartAgentView.swift:35`, `:61`, `:89`, `:117` | OK | Map to `StartAgentRequest.name/command/permission_level/working_directory`; program ids and per-program levels match `internal/agentprogram/domain.go:28-92` | — |
-| "立即啟動 Agent" | `StartAgentView.swift:139` | OK | `AgentService/StartAgent` | — |
+| "立即啟動 Agent" | `StartAgentView.swift:139` | OK | `AgentService/StartAgent` (with `board` for the shown Board) | — |
 | "取消" / error ✕ | `StartAgentView.swift:182`, `:198` | OK | Local | — |
 
 ### Agent detail — `Agents/AgentDetailView.swift`
